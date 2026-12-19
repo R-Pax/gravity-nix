@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Evaluates the platform module outside the flake: the flake only sees
-# git-tracked files and the kernel assets are deliberately gitignored, so the
-# evaluation runs against the nixpkgs and Firn revisions pinned in flake.lock.
+# Evaluates the platform and image modules outside the flake: the flake only
+# sees git-tracked files and the kernel assets are deliberately gitignored, so
+# the evaluation runs against the nixpkgs and Firn revisions pinned in
+# flake.lock.
 #
 # Usage: bash test/evaluate.sh
 set -Eeuo pipefail
@@ -36,7 +37,7 @@ FIRN_PATH="$(nix --extra-experimental-features 'nix-command flakes' flake metada
     | python3 -c 'import json, sys; print(json.load(sys.stdin)["path"])')" \
     || die "could not resolve the pinned Firn revision (network?)"
 
-log "Evaluating the platform module"
+log "Evaluating the platform and image modules"
 nix-instantiate --eval --strict --show-trace \
     --argstr nixpkgsPath "$NIXPKGS_PATH" --argstr firnPath "$FIRN_PATH" \
     "$SCRIPT_DIR/module-eval.nix"

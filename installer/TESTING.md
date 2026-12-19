@@ -48,9 +48,16 @@ gravity-installer --tui --catalog installer/os_list-nixos.json --repository .
    everything on the target APFS container goes, back up first.
 3. After the flash and the reboot the chain is iBoot, m1n1, u-boot, GRUB,
    then the Gravity kernel and the NixOS stage-1.
-4. First login is `user` with an empty password, GNOME Initial Setup runs in
-   the session, and the account is expired on that first boot so a real
-   password gets set before sudo works.
+4. GNOME Initial Setup starts before the first desktop login and asks for a
+   full name, username and password. It creates that account and its home
+   directory through AccountsService, then opens the desktop session.
+
+# Verified in QEMU
+
+- GNOME Initial Setup created a user-chosen account and home, and its password
+  worked at both serial and graphical GDM login after a reboot.
+- A separate AccountsService D-Bus user-creation test confirmed the expected
+  wheel, networkmanager, video, audio, and input supplementary groups.
 
 # Known gaps
 
@@ -59,5 +66,4 @@ gravity-installer --tui --catalog installer/os_list-nixos.json --repository .
 - The m1n1/u-boot handoff to GRUB is the one part of the chain qemu cannot
   exercise (the qemu boot test boots the ESP through edk2), so the Mac itself
   is its first real run.
-- The empty-password GDM login has only been exercised through the qemu boot
-  test, not through a real GDM.
+- The full installer and real-Mac GDM path still need an on-Mac test.

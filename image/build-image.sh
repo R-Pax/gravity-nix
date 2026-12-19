@@ -224,7 +224,7 @@ mount /dev/vda /mnt/target
 btrfs subvolume create /mnt/target/nixos
 btrfs subvolume create /mnt/target/home
 # Keep the /home mount point in the root subvolume for the separate home
-# subvolume that is mounted in the initrd before user activation.
+# subvolume that is mounted before the first desktop login.
 mkdir -p /mnt/target/nixos/nix/store /mnt/target/nixos/nix/var /mnt/target/nixos/etc/nixos /mnt/target/nixos/boot /mnt/target/nixos/root /mnt/target/nixos/var /mnt/target/nixos/home
 echo "VMSTEP: subvolumes created"
 

@@ -23,6 +23,9 @@ let
   # a staging tree instead of the mounted Boot partition.
   bootInstallHook = pkgs.writeShellScript "gravity-boot-install" ''
     set -euo pipefail
+    # The switch-to-configuration hook has a minimal environment, so provide
+    # the coreutils used below explicitly.
+    export PATH="${pkgs.coreutils}/bin"
     toplevel="''${1:?expected the system toplevel as the first argument}"
     boot_dir="''${GRUB_BOOT_DIR:-/boot}"
     entry_dir="$boot_dir/gravity"
@@ -45,14 +48,12 @@ let
     EOF_GRUB
   '';
 
-  # One generic account so GNOME Initial Setup has somewhere to land: NixOS
-  # suppresses the GDM-side wizard, so the setup runs inside the user's first
-  # session instead. The empty password only works until the first login,
-  # where the account is expired below, and sudo sits behind that change.
-  firstBootUser = "user";
 in
 {
-  imports = [ ../gravity.nix ];
+  imports = [
+    ../gravity.nix
+    ./gnome-initial-setup.nix
+  ];
 
   # The boot staging hook is the only bootloader integration NixOS needs;
   # the ESP-side chain is static and ships inside the installer zip.
@@ -73,8 +74,8 @@ in
     ];
   };
 
-  # Mount /home in the initrd so user activation cannot create the home in
-  # the root subvolume and then hide it under a later mount.
+  # Keep the separate home subvolume mounted before the desktop starts so the
+  # account created during first boot is visible in the persistent home volume.
   fileSystems."/home" = {
     neededForBoot = true;
     device = "/dev/disk/by-uuid/${uuids.rootUuid}";
@@ -108,44 +109,9 @@ in
     pulse.enable = true;
   };
 
-  # The forced password change must be armed before GDM offers the login.
-  security.pam.services.gdm.allowNullPassword = true;
-  security.pam.services.login.allowNullPassword = true;
-
+  # AccountsService creates the first user during GNOME Initial Setup. Mutable
+  # users are required so that account and password changes survive rebuilds.
   users.mutableUsers = true;
-  users.users.${firstBootUser} = {
-    isNormalUser = true;
-    home = "/home/${firstBootUser}";
-    createHome = true;
-    description = "User";
-    extraGroups = [
-      "wheel"
-      "networkmanager"
-      "video"
-      "audio"
-      "input"
-    ];
-    initialHashedPassword = "";
-  };
-
-  # The separate home subvolume starts empty. Create the generic account's
-  # home through tmpfiles so it does not depend on the user activation backend.
-  systemd.tmpfiles.rules = [
-    "d /home/${firstBootUser} 0700 ${firstBootUser} users - -"
-  ];
-
-  # Expire the default account exactly once, on the first boot.
-  systemd.services.gravity-first-boot = {
-    description = "Force a password change for the image's default user";
-    wantedBy = [ "graphical.target" ];
-    before = [ "display-manager.service" ];
-    unitConfig.ConditionPathExists = "!/var/lib/gravity-first-boot";
-    serviceConfig = {
-      Type = "oneshot";
-      StateDirectory = "gravity-first-boot";
-      ExecStart = "${pkgs.shadow}/bin/chage -d 0 ${firstBootUser}";
-    };
-  };
 
   # Users copying their own configuration over expect a working flake CLI.
   nix.settings.experimental-features = [

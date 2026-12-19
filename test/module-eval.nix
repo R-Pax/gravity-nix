@@ -1,7 +1,8 @@
-# Evaluates the platform module against the nixpkgs and Firn revisions pinned
-# in flake.lock and asserts the facts that must hold for every consumer. Run
-# it through test/evaluate.sh; the flake cannot do this itself because it only
-# sees git-tracked files and the kernel assets are deliberately gitignored.
+# Evaluates the platform and image modules against the nixpkgs and Firn
+# revisions pinned in flake.lock and asserts the facts that must hold for every
+# consumer. Run it through test/evaluate.sh; the flake cannot do this itself
+# because it only sees git-tracked files and the kernel assets are deliberately
+# gitignored.
 {
   nixpkgsPath,
   firnPath,
@@ -36,6 +37,36 @@ let
   };
   cfg = eval.config;
 
+  # Evaluate the actual image configuration too. Its own filesystem and
+  # bootloader declarations are intentional, so it needs a separate eval from
+  # the platform-only stub above.
+  imageEval = import (nixpkgsPath + "/nixos/lib/eval-config.nix") {
+    system = "aarch64-linux";
+    modules = [
+      ../gravity.nix
+      {
+        nixpkgs.overlays = [ gravityOverlay ];
+      }
+      ../image/default-config.nix
+    ];
+  };
+  imageCfg = imageEval.config;
+  imageToplevelDrvPath = imageCfg.system.build.toplevel.drvPath;
+  imagePamArgs = phase:
+    lib.attrByPath [
+      "security"
+      "pam"
+      "services"
+      "gdm-launch-environment"
+      "rules"
+      phase
+      "gdm-user"
+      "args"
+    ] [ ] imageCfg;
+  imagePamText = imageCfg.security.pam.services.gdm-launch-environment.text;
+  imageVendorConf = imageCfg.environment.etc."gnome-initial-setup/vendor.conf".text;
+  imageUseraddText = imageCfg.environment.etc."default/useradd".source.text;
+
   # Force the whole system closure evaluation, the Gravity Mesa overlay
   # included, so a broken composition fails here and not on a real machine.
   toplevelDrvPath = cfg.system.build.toplevel.drvPath;
@@ -63,9 +94,64 @@ let
     gravity-mesa-evaluates = lib.isString mesaDrvPath && mesaDrvPath != "";
   };
 
-  failures = lib.filterAttrs (_: ok: !ok) checks;
+  imageChecks = {
+    no-fixed-user = !(imageCfg.users.users ? user);
+    mutable-users = imageCfg.users.mutableUsers;
+    default-useradd-groups =
+      lib.hasInfix "GROUPS=wheel,networkmanager,video,audio,input" imageUseraddText
+      && lib.hasInfix "HOME=${imageCfg.users.defaultUserHome}" imageUseraddText;
+    initial-setup-user =
+      imageCfg.users.users.gnome-initial-setup.isSystemUser
+      && imageCfg.users.users.gnome-initial-setup.home
+      == "/run/gdm/home/gnome-initial-setup";
+    initial-setup-pam =
+      lib.all (phase:
+        let
+          args = imagePamArgs phase;
+        in
+        builtins.elem "gdm:gnome-initial-setup" args
+        && !builtins.elem "gdm" args
+        && builtins.elem "audit" args
+        && builtins.elem "quiet_success" args
+      ) [ "auth" "account" "session" ];
+    initial-setup-pam-rendered =
+      lib.all (phase:
+        let
+          rules = lib.filter
+            (line: lib.hasPrefix "${phase} " line && lib.hasInfix "pam_succeed_if.so" line)
+            (lib.splitString "\n" imagePamText);
+        in
+        rules != [ ]
+        && lib.all (line:
+          lib.hasInfix "gdm:gnome-initial-setup" line
+          && lib.hasInfix "audit" line
+          && lib.hasInfix "quiet_success" line
+          && !builtins.elem "gdm" (lib.splitString " " line)
+        ) rules
+      ) [ "auth" "account" "session" ];
+    gdm-stamp-absent =
+      !builtins.any
+        (rule: lib.hasInfix "gdm.ran-initial-setup" rule)
+        imageCfg.systemd.tmpfiles.rules;
+    vendor-config-present =
+      lib.hasAttr "gnome-initial-setup/vendor.conf" imageCfg.environment.etc;
+    # The shipped configuration leaves imperative locale and timezone unset,
+    # so language is skipped while keyboard, timezone, account and password
+    # remain available to the user.
+    vendor-policy =
+      lib.isString imageVendorConf
+      && lib.hasInfix "skip=software;language" imageVendorConf
+      && !lib.hasInfix "timezone" imageVendorConf
+      && !lib.hasInfix "existing_user_only" imageVendorConf;
+    no-first-boot-expiry = !(imageCfg.systemd.services ? gravity-first-boot);
+    image-toplevel-evaluates =
+      lib.isString imageToplevelDrvPath && imageToplevelDrvPath != "";
+  };
+
+  allChecks = checks // imageChecks;
+  failures = lib.filterAttrs (_: ok: !ok) allChecks;
 in
 if failures == { } then
-  "module-eval: all ${toString (lib.length (lib.attrNames checks))} checks passed"
+  "module-eval: all ${toString (lib.length (lib.attrNames allChecks))} checks passed"
 else
   throw "module-eval failed: ${lib.concatStringsSep ", " (lib.attrNames failures)}"
