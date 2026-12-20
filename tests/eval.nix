@@ -6,6 +6,8 @@
     x86.enable = true;
   };
 
+  programs.steam.enable = true;
+
   boot.loader.systemd-boot.enable = true;
   fileSystems = {
     "/" = {

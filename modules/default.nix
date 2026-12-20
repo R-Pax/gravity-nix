@@ -15,6 +15,7 @@ in
     ./graphics
     ./kernel
     ./platform
+    ./steam
     ./video
     ./x86
   ];
