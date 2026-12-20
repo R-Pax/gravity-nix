@@ -110,8 +110,22 @@ btrfs restore -i -r 256 "$BUILD/root.img" "$TMP/root" \
     || fail "the root image has not been activated (etc/fstab is missing)"
 [[ -f "$TMP/root/etc/NIXOS" ]] || fail "the /etc/NIXOS marker is missing"
 [[ -f "$TMP/root/etc/nixos/flake.nix" ]] || fail "the /etc/nixos flake is missing"
-grep -q 'nixosConfigurations.nixos' "$TMP/root/etc/nixos/flake.nix" \
-    || fail "the flake has no nixosConfigurations.nixos"
+grep -q 'nixosConfigurations.nixos-m4' "$TMP/root/etc/nixos/flake.nix" \
+    || fail "the flake has no nixosConfigurations.nixos-m4"
+grep -q 'path:./inputs/nixpkgs' "$TMP/root/etc/nixos/flake.nix" \
+    || fail "the installed nixpkgs input is not a relative path"
+grep -q 'path:./inputs/firn' "$TMP/root/etc/nixos/flake.nix" \
+    || fail "the installed Firn input is not a relative path"
+[[ -f "$TMP/root/etc/nixos/flake.lock" ]] \
+    || fail "the installed flake lock is missing"
+grep -q '"path": "./inputs/nixpkgs"' "$TMP/root/etc/nixos/flake.lock" \
+    || fail "the installed lock does not pin the nixpkgs path"
+grep -q '"path": "./inputs/firn"' "$TMP/root/etc/nixos/flake.lock" \
+    || fail "the installed lock does not pin the Firn path"
+[[ -f "$TMP/root/etc/nixos/inputs/nixpkgs/nixos/lib/eval-config.nix" ]] \
+    || fail "the installed nixpkgs input tree is missing"
+[[ -d "$TMP/root/etc/nixos/inputs/firn/pkgs/mesa" ]] \
+    || fail "the installed Firn input tree is missing"
 grep -q './image/default-config.nix' "$TMP/root/etc/nixos/flake.nix" \
     || fail "the flake does not build the image default config"
 grep -q './gravity.nix' "$TMP/root/etc/nixos/flake.nix" \
@@ -128,15 +142,15 @@ grep -q 'users.mutableUsers = true;' "$TMP/root/etc/nixos/image/default-config.n
     || fail "AccountsService cannot create the first user"
 grep -q 'export PATH=' "$TMP/root/etc/nixos/image/default-config.nix" \
     || fail "the boot install hook does not provide coreutils"
-# The raw image carries this Nix source, not the activated /etc/default/useradd.
-# Check the group list and its rendering here; module-eval.nix checks the
-# rendered text as well.
+# Check the AccountsService overlay here; module-eval.nix checks the rendered
+# package flags as well. The initial account is an administrator, so wheel is
+# added by AccountsService and the other groups come from extra_admin_groups.
 grep -q 'defaultUserGroups = \[ "wheel" "networkmanager" "video" "audio" "input" \];' \
     "$TMP/root/etc/nixos/image/gnome-initial-setup.nix" \
-    || fail "AccountsService-created users would miss their desktop groups"
-grep -q 'GROUPS=\${lib.concatStringsSep "," defaultUserGroups}' \
+    || fail "the initial user would miss their desktop groups"
+grep -q -- '-Dextra_admin_groups=${lib.concatStringsSep "," extraAdminGroups}' \
     "$TMP/root/etc/nixos/image/gnome-initial-setup.nix" \
-    || fail "the useradd defaults do not render the desktop groups"
+    || fail "AccountsService does not receive the desktop groups"
 grep -q 'users.gnome-initial-setup' "$TMP/root/etc/nixos/image/gnome-initial-setup.nix" \
     || fail "the dedicated initial-setup user is missing"
 grep -q 'gdm:gnome-initial-setup' "$TMP/root/etc/nixos/image/gnome-initial-setup.nix" \
@@ -159,6 +173,22 @@ fi
 if grep -q 'gravity-first-boot' "$TMP/root/etc/nixos/image/default-config.nix"; then
     fail "the fixed-account password expiry returned"
 fi
-[[ -f "$TMP/root/etc/nixos/assets/vmlinuz" ]] || fail "the kernel assets for in-place rebuilds are missing"
+for asset in vmlinuz kernel.config modules firmware/vendor; do
+    [[ -e "$TMP/root/etc/nixos/assets/$asset" ]] \
+        || fail "the kernel asset $asset is missing for in-place rebuilds"
+done
+
+# Restore the complete installed configuration, including its relative input
+# trees, and evaluate it rather than trusting the generated source text. This
+# catches missing inputs, a stale lock, and the old nixosConfigurations.nixos
+# attribute name without requiring a network fetch.
+log "Installed flake evaluation"
+if ! nix --extra-experimental-features 'nix-command flakes' eval --offline --raw \
+    "$TMP/root/etc/nixos#nixosConfigurations.nixos-m4.config.system.build.toplevel.drvPath" \
+    > "$TMP/installed-flake.drv"; then
+    fail "the installed nixos-m4 flake does not evaluate"
+fi
+grep -q 'nixos-system-' "$TMP/installed-flake.drv" \
+    || fail "the installed flake did not produce a system derivation"
 
 echo "all artifact checks passed"

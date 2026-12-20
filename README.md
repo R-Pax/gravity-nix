@@ -61,3 +61,14 @@ The installer package zip is built on demand:
 ./image/build-image.sh
 ```
 
+For local edits to the default configuration, use an explicit `path:` URL so
+Nix includes the gitignored `assets/` directory:
+
+```
+nixos-rebuild switch --flake "path:$PWD#nixos-m4"
+```
+
+A plain Git flake URL omits `assets/`; a clean Git archive still needs the
+assets supplied separately. The installed `/etc/nixos` flake carries its own
+relative input trees and exports `nixos-m4` for offline rebuilds.
+

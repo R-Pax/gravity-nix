@@ -65,7 +65,11 @@ let
     ] [ ] imageCfg;
   imagePamText = imageCfg.security.pam.services.gdm-launch-environment.text;
   imageVendorConf = imageCfg.environment.etc."gnome-initial-setup/vendor.conf".text;
-  imageUseraddText = imageCfg.environment.etc."default/useradd".source.text;
+  imagePkgs = import nixpkgsPath {
+    system = "aarch64-linux";
+    overlays = imageEval.config.nixpkgs.overlays;
+  };
+  imageAccountServiceFlags = imagePkgs.accountsservice.mesonFlags;
 
   # Force the whole system closure evaluation, the Gravity Mesa overlay
   # included, so a broken composition fails here and not on a real machine.
@@ -97,9 +101,11 @@ let
   imageChecks = {
     no-fixed-user = !(imageCfg.users.users ? user);
     mutable-users = imageCfg.users.mutableUsers;
-    default-useradd-groups =
-      lib.hasInfix "GROUPS=wheel,networkmanager,video,audio,input" imageUseraddText
-      && lib.hasInfix "HOME=${imageCfg.users.defaultUserHome}" imageUseraddText;
+    accounts-service-desktop-groups =
+      builtins.elem
+        "-Dextra_admin_groups=networkmanager,video,audio,input"
+        imageAccountServiceFlags
+      && builtins.elem "-Dadmin_group=wheel" imageAccountServiceFlags;
     initial-setup-user =
       imageCfg.users.users.gnome-initial-setup.isSystemUser
       && imageCfg.users.users.gnome-initial-setup.home

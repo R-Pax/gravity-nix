@@ -24,25 +24,11 @@ let
 
   defaultUserGroups = [ "wheel" "networkmanager" "video" "audio" "input" ];
 
-  # Match the shell-path handling used by the NixOS user module so a custom
-  # default shell remains valid in the generated useradd defaults.
-  shellPath = shell:
-    if lib.types.shellPackage.check shell then
-      "/run/current-system/sw${shell.shellPath}"
-    else if lib.types.package.check shell then
-      throw "${shell} is not a shell package"
-    else
-      shell;
-
-  # AccountsService creates the first user through useradd, so declarative
-  # extraGroups do not apply to it. Set shadow's standard GROUPS default so
-  # the chosen user gets the desktop's required supplementary groups.
-  defaultUseradd = pkgs.writeText "useradd" ''
-    GROUP=100
-    HOME=${config.users.defaultUserHome}
-    SHELL=${shellPath config.users.defaultUserShell}
-    GROUPS=${lib.concatStringsSep "," defaultUserGroups}
-  '';
+  # GNOME creates the first account as an administrator. AccountsService
+  # supplies the admin group itself, so add the remaining desktop groups to
+  # its extra-admin-group list instead of relying on useradd's defaults,
+  # which AccountsService does not use for this account-creation path.
+  extraAdminGroups = lib.remove "wheel" defaultUserGroups;
 
   # The PAM submodule folds settings into args. mkForce therefore replaces
   # both that list and the original gdm-only arguments, so retain GDM's audit
@@ -60,6 +46,15 @@ in
     (final: prev: {
       gdm = prev.gdm.overrideAttrs (old: {
         patches = (old.patches or [ ]) ++ [ gdmSessionPathPatch ];
+      });
+
+      accountsservice = prev.accountsservice.overrideAttrs (old: {
+        # GNOME creates the first user as an administrator. AccountsService
+        # already adds wheel; include the other desktop groups in the same
+        # useradd invocation instead of relying on unused useradd defaults.
+        mesonFlags = (old.mesonFlags or [ ]) ++ [
+          "-Dextra_admin_groups=${lib.concatStringsSep "," extraAdminGroups}"
+        ];
       });
 
       gnome-initial-setup = prev.gnome-initial-setup.overrideAttrs (old: {
@@ -116,7 +111,6 @@ in
   };
 
   environment.etc."gnome-initial-setup/vendor.conf".text = vendorConf;
-  environment.etc."default/useradd".source = lib.mkForce defaultUseradd;
 
   # The initial-setup session runs as its dedicated user, not as gdm. Override
   # only the three existing rule arguments instead of replacing the PAM stack.

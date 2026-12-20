@@ -14,6 +14,8 @@
   outputs = inputs@{ self, nixpkgs, firn, ... }: {
     # Expose the generic image configuration as an editable NixOS system so
     # local changes do not require rebuilding the installer image each time.
+    # Use an explicit path: URL for a local worktree so the gitignored assets
+    # remain visible; a clean Git archive does not contain those files.
     nixosConfigurations.nixos-m4 = nixpkgs.lib.nixosSystem {
       system = "aarch64-linux";
       modules = [

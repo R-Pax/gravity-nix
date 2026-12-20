@@ -112,11 +112,65 @@ ROOT_UUID="$(python3 -c 'import json, sys; print(json.load(sys.stdin)["rootUuid"
 BOOT_UUID="$(python3 -c 'import json, sys; print(json.load(sys.stdin)["bootUuid"])' <<<"$UUIDS_JSON")"
 ESP_VOLUME_ID="$(python3 -c 'import json, sys; print(json.load(sys.stdin)["espVolumeId"])' <<<"$UUIDS_JSON")"
 
-# Keep the pinned sources alive: the image's /etc/nixos flake points at them.
+# Keep the resolved sources alive until the installed input copies are made.
+# The image carries its own trees; these build-host GC roots do not travel with
+# the root image.
 nix-store --add-root "$BUILD_DIR/gcroots/nixpkgs" --indirect -r "$NIXPKGS_PATH" >/dev/null \
-    || warn "could not root the pinned nixpkgs; garbage collection may break /etc/nixos rebuilds"
+    || warn "could not root the pinned nixpkgs while staging the installed inputs"
 nix-store --add-root "$BUILD_DIR/gcroots/firn" --indirect -r "$FIRN_PATH" >/dev/null \
-    || warn "could not root the pinned Firn; garbage collection may break /etc/nixos rebuilds"
+    || warn "could not root the pinned Firn while staging the installed inputs"
+
+# Stage the installed flake with relative path inputs. The root lock describes
+# GitHub inputs, so generate a separate lock against the exact trees copied
+# into the image. This runs on the build host because the formatter's store
+# share is read-only.
+INSTALLED_FLAKE_DIR="$BUILD_DIR/installed-flake"
+mkdir -p "$INSTALLED_FLAKE_DIR/inputs"
+cp -a "$NIXPKGS_PATH" "$INSTALLED_FLAKE_DIR/inputs/nixpkgs"
+cp -a "$FIRN_PATH" "$INSTALLED_FLAKE_DIR/inputs/firn"
+
+cat > "$INSTALLED_FLAKE_DIR/flake.nix" <<'EOF_FLAKE'
+{
+  description = "nixOS on Gravity hardware, the image's starting configuration";
+
+  inputs = {
+    nixpkgs.url = "path:./inputs/nixpkgs";
+
+    # Use the Mesa version from Gravity Linux for proper M4 graphics support.
+    firn = {
+      url = "path:./inputs/firn";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+  };
+
+  outputs = inputs@{ self, nixpkgs, firn, ... }: {
+    nixosModules.default = { ... }: {
+      imports = [ ./gravity.nix ];
+      nixpkgs.overlays = [
+        (final: prev: {
+          mesa = final.callPackage (firn.outPath + "/pkgs/mesa") {
+            mesa = prev.mesa;
+          };
+        })
+      ];
+    };
+
+    nixosConfigurations.nixos-m4 = nixpkgs.lib.nixosSystem {
+      system = "aarch64-linux";
+      modules = [
+        self.nixosModules.default
+        ./image/default-config.nix
+      ];
+    };
+  };
+}
+EOF_FLAKE
+
+(
+  cd "$INSTALLED_FLAKE_DIR"
+  nix "${NIX_FLAGS[@]}" flake lock --offline
+) || die "could not lock the installed path inputs"
+[[ -f "$INSTALLED_FLAKE_DIR/flake.lock" ]] || die "the installed flake lock was not generated"
 
 # -------------- nix build --------------
 
@@ -243,44 +297,12 @@ done
 cp -a /mnt/repo/image /mnt/target/nixos/etc/nixos/image
 rm -rf /mnt/target/nixos/etc/nixos/image/build
 cp -a /mnt/repo/assets /mnt/target/nixos/etc/nixos/assets
+# The installed flake carries its own pinned input trees and lock. Build-host
+# GC roots are not part of the target closure.
+cp -a /mnt/repo/build/installed-flake/flake.nix /mnt/target/nixos/etc/nixos/
+cp -a /mnt/repo/build/installed-flake/flake.lock /mnt/target/nixos/etc/nixos/
+cp -a /mnt/repo/build/installed-flake/inputs /mnt/target/nixos/etc/nixos/
 chown -R 0:0 /mnt/target/nixos/etc
-
-cat > /mnt/target/nixos/etc/nixos/flake.nix <<'EOF_FLAKE'
-{
-  description = "nixOS on Gravity hardware, the image's starting configuration";
-
-  inputs = {
-    nixpkgs.url = "path:${NIXPKGS_PATH}";
-
-    # Use the Mesa version from Gravity Linux for proper M4 graphics support.
-    firn = {
-      url = "path:${FIRN_PATH}";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
-  };
-
-  outputs = inputs@{ self, nixpkgs, firn, ... }: {
-    nixosModules.default = { ... }: {
-      imports = [ ./gravity.nix ];
-      nixpkgs.overlays = [
-        (final: prev: {
-          mesa = final.callPackage (firn.outPath + "/pkgs/mesa") {
-            mesa = prev.mesa;
-          };
-        })
-      ];
-    };
-
-    nixosConfigurations.nixos = nixpkgs.lib.nixosSystem {
-      system = "aarch64-linux";
-      modules = [
-        self.nixosModules.default
-        ./image/default-config.nix
-      ];
-    };
-  };
-}
-EOF_FLAKE
 echo "VMSTEP: configuration staged"
 
 touch /mnt/target/nixos/etc/NIXOS
