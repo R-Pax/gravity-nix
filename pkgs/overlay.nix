@@ -19,6 +19,16 @@ final: prev: {
   m1n1-gravity = final.callPackage ./m1n1-gravity/package.nix { };
   mesa-fex-guest = final.callPackage ./mesa-fex-guest/package.nix { };
   mesa-gravity = final.callPackage ./mesa-gravity/package.nix { };
+  # Imported rather than called, which would replace the override of nixpkgs'
+  # Steam that programs.steam uses.
+  steam-gravity = import ./steam-gravity/package.nix {
+    inherit (final)
+      steam
+      buildFHSEnv
+      steam-gravity-unwrapped
+      mesa-fex-guest
+      ;
+  };
   steam-gravity-unwrapped = final.callPackage ./steam-gravity-unwrapped/package.nix { };
   uboot-gravity = final.callPackage ./uboot-gravity/package.nix { };
 }
