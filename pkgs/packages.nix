@@ -11,6 +11,7 @@ pkgs: {
     liblzraven
     linux-gravity
     m1n1-gravity
+    mesa-fex-guest
     mesa-gravity
     uboot-gravity
     ;
