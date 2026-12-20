@@ -63,7 +63,11 @@ for asset in assets/vmlinuz assets/kernel.config assets/modules assets/firmware/
 done
 
 # Clear a previous build before measuring free space, so stale artifacts
-# from an interrupted run do not trip the gate.
+# from an interrupted run do not trip the gate. Staged Nix inputs are
+# read-only, so make an older build directory writable before removing it.
+if [[ -d "$BUILD_DIR" ]]; then
+    chmod -R u+w "$BUILD_DIR" 2>/dev/null || true
+fi
 rm -rf "$BUILD_DIR"
 
 AVAILABLE_KIB="$(df -Pk "$REPO_DIR" | awk 'NR == 2 { print $4 }')"
@@ -128,6 +132,9 @@ INSTALLED_FLAKE_DIR="$BUILD_DIR/installed-flake"
 mkdir -p "$INSTALLED_FLAKE_DIR/inputs"
 cp -a "$NIXPKGS_PATH" "$INSTALLED_FLAKE_DIR/inputs/nixpkgs"
 cp -a "$FIRN_PATH" "$INSTALLED_FLAKE_DIR/inputs/firn"
+# Keep the staged inputs writable so later builds can clean them and the
+# installed configuration remains editable.
+chmod -R u+w "$INSTALLED_FLAKE_DIR/inputs"
 
 cat > "$INSTALLED_FLAKE_DIR/flake.nix" <<'EOF_FLAKE'
 {

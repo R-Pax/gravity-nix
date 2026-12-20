@@ -96,10 +96,13 @@ log "Root filesystem: /etc/nixos flake and the first-boot account setup"
 # btrfs restore works on the raw image, no root needed; -i skips broken dir
 # entries. The path regex keeps the restore to the config sources and the
 # generated activation files instead of the whole store, and it needs the
-# trailing $ and a pre-created destination.
+# trailing $ and a pre-created destination. Restore symlinks too: /bin/sh
+# and /etc/fstab are links in the activated system. The alternation must
+# cover both top-level directories; a nested optional /bin group makes
+# btrfs restore skip that symlink.
 mkdir -p "$TMP/root"
-btrfs restore -i -r 256 "$BUILD/root.img" "$TMP/root" \
-    --path-regex '^/(etc(/NIXOS|/nixos(/.*)?|/fstab)?|/bin(/sh)?)?$' > /dev/null 2>&1 \
+btrfs restore -i -S -r 256 "$BUILD/root.img" "$TMP/root" \
+    --path-regex '^/(bin|etc)(/.*)?$' > /dev/null 2>&1 \
     || fail "btrfs restore could not read root.img"
 # A root populated only with store paths is a skeleton. Activation must have
 # run during the build, rather than being deferred to the installed system's
