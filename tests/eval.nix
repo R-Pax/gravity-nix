@@ -1,7 +1,10 @@
 {
   nixpkgs.hostPlatform = "aarch64-linux";
 
-  hardware.gravity.enable = true;
+  hardware.gravity = {
+    enable = true;
+    x86.enable = true;
+  };
 
   boot.loader.systemd-boot.enable = true;
   fileSystems = {

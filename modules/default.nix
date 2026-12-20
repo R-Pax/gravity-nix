@@ -16,6 +16,7 @@ in
     ./kernel
     ./platform
     ./video
+    ./x86
   ];
 
   options.hardware.gravity = {
