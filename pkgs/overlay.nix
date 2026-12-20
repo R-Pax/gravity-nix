@@ -2,6 +2,7 @@ final: prev: {
   asahi-va-driver-gravity = final.callPackage ./asahi-va-driver-gravity/package.nix { };
   avd-fw-gravity = final.callPackage ./avd-fw-gravity/package.nix { };
   beatdropd = final.callPackage ./beatdropd/package.nix { };
+  fex-emu-rootfs-fedora = final.callPackage ./fex-emu-rootfs-fedora/package.nix { };
   gravity-audio = final.callPackage ./gravity-audio/package.nix { };
   gravity-battery = final.callPackage ./gravity-battery/package.nix { };
   gravity-firmware = final.callPackage ./gravity-firmware/package.nix { };
