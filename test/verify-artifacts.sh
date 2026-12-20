@@ -120,9 +120,15 @@ grep -q 'users.mutableUsers = true;' "$TMP/root/etc/nixos/image/default-config.n
     || fail "AccountsService cannot create the first user"
 grep -q 'export PATH=' "$TMP/root/etc/nixos/image/default-config.nix" \
     || fail "the boot install hook does not provide coreutils"
-grep -q 'GROUPS=wheel,networkmanager,video,audio,input' \
+# The raw image carries this Nix source, not the activated /etc/default/useradd.
+# Check the group list and its rendering here; module-eval.nix checks the
+# rendered text as well.
+grep -q 'defaultUserGroups = \[ "wheel" "networkmanager" "video" "audio" "input" \];' \
     "$TMP/root/etc/nixos/image/gnome-initial-setup.nix" \
     || fail "AccountsService-created users would miss their desktop groups"
+grep -q 'GROUPS=\${lib.concatStringsSep "," defaultUserGroups}' \
+    "$TMP/root/etc/nixos/image/gnome-initial-setup.nix" \
+    || fail "the useradd defaults do not render the desktop groups"
 grep -q 'users.gnome-initial-setup' "$TMP/root/etc/nixos/image/gnome-initial-setup.nix" \
     || fail "the dedicated initial-setup user is missing"
 grep -q 'gdm:gnome-initial-setup' "$TMP/root/etc/nixos/image/gnome-initial-setup.nix" \

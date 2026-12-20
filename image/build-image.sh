@@ -402,7 +402,10 @@ import json, sys, zipfile, os
 build_dir, zip_name, esp_bytes, boot_bytes, root_bytes, esp_volume_id = sys.argv[1:7]
 
 entry = {
-    "name": "NixOS 26.05 GNOME (" + zip_name.split("-gnome-")[1].removesuffix(".zip") + ")",
+    # The installer treats a GNOME name as its built-in GNOME entry. Keep
+    # that word out of the name so the local package is not replaced by the
+    # CDN entry during catalog loading.
+    "name": "NixOS 26.05 (" + zip_name.split("-gnome-")[1].removesuffix(".zip") + ")",
     "default_os_name": "NixOS",
     "boot_object": "m1n1.bin",
     "next_object": "m1n1/boot.bin",
@@ -486,19 +489,27 @@ log "Verifying the artifacts"
 DUMPE2FS="$(dumpe2fs -h "$BUILD_DIR/boot.img" 2>/dev/null)" || die "could not read the boot.img superblock"
 grep -q "$BOOT_UUID" <<<"$DUMPE2FS" || die "boot.img does not carry the expected filesystem UUID"
 grep -q "Filesystem volume name:.*$BOOT_LABEL" <<<"$DUMPE2FS" || die "boot.img does not carry the expected label"
-debugfs -R 'cat /grub2/grub.cfg' "$BUILD_DIR/boot.img" 2>/dev/null | grep -q "init=$TOPLEVEL/init" \
+GRUB_CFG="$(debugfs -R 'cat /grub2/grub.cfg' "$BUILD_DIR/boot.img" 2>/dev/null)" \
+    || die "could not read the boot.img GRUB configuration"
+grep -q "init=$TOPLEVEL/init" <<<"$GRUB_CFG" \
     || die "the boot.img menuentry does not point at the built toplevel"
 
 BTRFS_SUPER="$(btrfs inspect-internal dump-super "$BUILD_DIR/root.img")" || die "could not read the root.img superblock"
 grep -q "label.*$ROOT_LABEL" <<<"$BTRFS_SUPER" || die "root.img does not carry the expected label"
 grep -q "$ROOT_UUID" <<<"$BTRFS_SUPER" || die "root.img does not carry the expected filesystem UUID"
+# Read each tree before matching it. With pipefail, grep -q can close a
+# pipeline early and make the producer die with SIGPIPE even when it matched.
+BTRFS_TREE="$(btrfs inspect-internal dump-tree -t 5 "$BUILD_DIR/root.img" 2>/dev/null)" \
+    || die "could not read the root.img directory tree"
 # The dir items prove the names and the root tree items prove they are
 # subvolumes of their own, not plain directories.
 for subvol in nixos home; do
-    btrfs inspect-internal dump-tree -t 5 "$BUILD_DIR/root.img" 2>/dev/null | grep -q "name: $subvol\b" \
+    grep -q "name: $subvol\b" <<<"$BTRFS_TREE" \
         || die "root.img is missing the $subvol subvolume"
 done
-[[ "$(btrfs inspect-internal dump-tree -t 1 "$BUILD_DIR/root.img" 2>/dev/null | grep -Ec 'key \((256|257) ROOT_ITEM 0\)' || true)" -eq 2 ]] \
+BTRFS_ROOT_TREE="$(btrfs inspect-internal dump-tree -t 1 "$BUILD_DIR/root.img" 2>/dev/null)" \
+    || die "could not read the root.img root tree"
+[[ "$(grep -Ec 'key \((256|257) ROOT_ITEM 0\)' <<<"$BTRFS_ROOT_TREE" || true)" -eq 2 ]] \
     || die "root.img is missing the subvolume root items"
 
 python3 - "$BUILD_DIR" "$ZIP_NAME" <<'PYEOF'
