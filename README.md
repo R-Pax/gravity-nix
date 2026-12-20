@@ -28,6 +28,12 @@ hardware.gravity.enable = true;
 
 All options are under `hardware.gravity`. Setting `hardware.gravity.pkgsSystem = "x86_64-linux"` cross-compiles the kernel and Mesa on an x86_64 builder.
 
+The rest of Gravity's desktop support is enabled separately:
+* `hardware.gravity.x86.enable` runs x86 programs through FEX with 4K pages, on a Fedora x86 root filesystem with Gravity's x86 Mesa.
+* `programs.steam.enable` installs Gravity's launcher for Valve's native ARM64 Steam client, which downloads the client and Gravity's ARM64 Proton on first start.
+* `services.flatpak.enable` also adds Gravity's Mesa to Flatpak runtimes.
+* `hardware.gravity.widevine.enable` sets up Widevine in Firefox. `widevine-cdm` is unfree and has to be allowed. Chromium takes it with `chromium.override { enableWideVine = true; }`.
+
 Every bootloader install also writes m1n1, the device trees and U-Boot to `m1n1/boot.bin` on the ESP. Gravity Linux writes the same file when it updates its kernel. systemd-boot and GRUB install themselves as `EFI/BOOT/BOOTAA64.EFI`, which replaces Gravity's GRUB as the default; Gravity Linux can be kept in the systemd-boot menu with an entry for `/EFI/fedora/grubaa64.efi`.
 
 This cannot be combined with [nixos-apple-silicon](https://github.com/nix-community/nixos-apple-silicon), which supports the M1 and M2 Macs.
@@ -35,7 +41,7 @@ This cannot be combined with [nixos-apple-silicon](https://github.com/nix-commun
 ## Credits
 
 This is a repackaging of work done by others, mainly:
-* [Gravity Linux](https://github.com/GravityLinux)'s kernel, m1n1, U-Boot patches, Mesa, beatdropd and firmware tools
+* [Gravity Linux](https://github.com/GravityLinux)'s kernel, m1n1, U-Boot patches, Mesa, beatdropd, firmware tools, x86 support and Steam launcher
 * [Asahi Linux](https://asahilinux.org)'s m1n1, kernel, U-Boot and Mesa work, which Gravity Linux builds on
 * [nixos-apple-silicon](https://github.com/nix-community/nixos-apple-silicon), whose structure this repository follows
 
