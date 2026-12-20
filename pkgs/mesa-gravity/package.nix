@@ -7,7 +7,6 @@
   fetchFromGitHub,
   fetchurl,
   linkFarm,
-  nix-update-script,
 }:
 
 let
@@ -78,7 +77,9 @@ in
       };
 
       passthru = previousAttrs.passthru // {
-        updateScript = nix-update-script { extraArgs = [ "--version=branch" ]; };
+        # Follows the Mesa commit Gravity Linux pins, with mesa-fex-guest and
+        # gravity-flatpak-graphics.
+        updateScript = ./update.py;
       };
 
       meta = removeAttrs previousAttrs.meta [ "changelog" ] // {
