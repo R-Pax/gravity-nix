@@ -14,6 +14,7 @@ pkgs: {
     m1n1-gravity
     mesa-fex-guest
     mesa-gravity
+    steam-gravity-unwrapped
     uboot-gravity
     ;
 }

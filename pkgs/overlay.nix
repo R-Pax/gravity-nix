@@ -19,5 +19,6 @@ final: prev: {
   m1n1-gravity = final.callPackage ./m1n1-gravity/package.nix { };
   mesa-fex-guest = final.callPackage ./mesa-fex-guest/package.nix { };
   mesa-gravity = final.callPackage ./mesa-gravity/package.nix { };
+  steam-gravity-unwrapped = final.callPackage ./steam-gravity-unwrapped/package.nix { };
   uboot-gravity = final.callPackage ./uboot-gravity/package.nix { };
 }

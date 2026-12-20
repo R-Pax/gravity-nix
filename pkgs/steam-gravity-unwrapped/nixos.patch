@@ -1,0 +1,18 @@
+--- a/steam-launch
++++ b/steam-launch
+@@ -14,14 +14,8 @@
+ 
+ # Valve's ARM64 client needs 4K pages. On a kernel without P3S the 4K
+ # personality is ignored and the client segfaults at once, so say why instead.
+-# A kernel(p3s) provider is a dependency; this catches the boot before the
+-# first restart into it, and a manually chosen older kernel.
+ if [ "$(getconf PAGESIZE)" != 4096 ]; then
+-	if rpm -q --whatprovides 'kernel(p3s)' >/dev/null 2>&1; then
+-		msg="Steam needs the Gravity kernel with 4K process support, which is installed but not running. Restart your computer to start it, then open Steam again."
+-	else
+-		msg="Steam needs the Gravity kernel with 4K process support. Update the system (sudo dnf upgrade), restart, then open Steam again."
+-	fi
++	msg="Steam needs the Gravity kernel with 4K process support. Boot into it, then open Steam again."
+ 	echo "steam: $msg (running $(uname -r))" >&2
+ 	if [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ]; then
+ 		if command -v kdialog >/dev/null; then
