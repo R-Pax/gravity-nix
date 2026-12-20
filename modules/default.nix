@@ -17,6 +17,7 @@ in
     ./platform
     ./steam
     ./video
+    ./widevine
     ./x86
   ];
 

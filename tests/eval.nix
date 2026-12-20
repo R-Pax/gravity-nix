@@ -1,12 +1,17 @@
-{ pkgs, ... }:
+{ lib, pkgs, ... }:
 {
-  nixpkgs.hostPlatform = "aarch64-linux";
+  nixpkgs = {
+    hostPlatform = "aarch64-linux";
+    config.allowUnfreePredicate = pkg: lib.getName pkg == "widevine-cdm";
+  };
 
   hardware.gravity = {
     enable = true;
+    widevine.enable = true;
     x86.enable = true;
   };
 
+  programs.firefox.enable = true;
   programs.steam.enable = true;
   services.flatpak.enable = true;
   xdg.portal = {
