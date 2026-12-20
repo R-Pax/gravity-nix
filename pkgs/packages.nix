@@ -7,6 +7,7 @@ pkgs: {
     gravity-audio
     gravity-battery
     gravity-firmware
+    gravity-flatpak-graphics
     gravity-remix-scripts
     gravity-x86
     liblzraven

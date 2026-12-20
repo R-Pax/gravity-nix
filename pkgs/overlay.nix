@@ -6,6 +6,7 @@ final: prev: {
   gravity-audio = final.callPackage ./gravity-audio/package.nix { };
   gravity-battery = final.callPackage ./gravity-battery/package.nix { };
   gravity-firmware = final.callPackage ./gravity-firmware/package.nix { };
+  gravity-flatpak-graphics = final.callPackage ./gravity-flatpak-graphics/package.nix { };
   gravity-remix-scripts = final.callPackage ./gravity-remix-scripts/package.nix { };
   gravity-x86 = final.callPackage ./gravity-x86/package.nix { };
   liblzraven = final.callPackage ./liblzraven/package.nix { };
