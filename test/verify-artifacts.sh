@@ -94,12 +94,20 @@ debugfs -R "stat /gravity/initrd" "$BUILD/boot.img" >/dev/null 2>&1 || fail "ini
 
 log "Root filesystem: /etc/nixos flake and the first-boot account setup"
 # btrfs restore works on the raw image, no root needed; -i skips broken dir
-# entries. The path regex keeps the restore to the config sources instead of
-# the whole store, and it needs the trailing $ and a pre-created destination.
+# entries. The path regex keeps the restore to the config sources and the
+# generated activation files instead of the whole store, and it needs the
+# trailing $ and a pre-created destination.
 mkdir -p "$TMP/root"
 btrfs restore -i -r 256 "$BUILD/root.img" "$TMP/root" \
-    --path-regex '^/(etc(/NIXOS|/nixos(/.*)?)?)?$' > /dev/null 2>&1 \
+    --path-regex '^/(etc(/NIXOS|/nixos(/.*)?|/fstab)?|/bin(/sh)?)?$' > /dev/null 2>&1 \
     || fail "btrfs restore could not read root.img"
+# A root populated only with store paths is a skeleton. Activation must have
+# run during the build, rather than being deferred to the installed system's
+# first boot, so these generated entries must already exist in root.img.
+[[ -e "$TMP/root/bin/sh" || -L "$TMP/root/bin/sh" ]] \
+    || fail "the root image has not been activated (bin/sh is missing)"
+[[ -e "$TMP/root/etc/fstab" || -L "$TMP/root/etc/fstab" ]] \
+    || fail "the root image has not been activated (etc/fstab is missing)"
 [[ -f "$TMP/root/etc/NIXOS" ]] || fail "the /etc/NIXOS marker is missing"
 [[ -f "$TMP/root/etc/nixos/flake.nix" ]] || fail "the /etc/nixos flake is missing"
 grep -q 'nixosConfigurations.nixos' "$TMP/root/etc/nixos/flake.nix" \

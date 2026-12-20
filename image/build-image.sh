@@ -304,6 +304,28 @@ echo "VMSTEP: registration ok"
 "${IMAGE_NIX}/bin/nix-store" -qR "/nix/store/$(basename "${TOPLEVEL}")" > /tmp/query-count.txt
 echo "VMSTEP: db closure \$(wc -l < /tmp/query-count.txt) paths"
 
+# A copied closure is not a complete installed root. Run the same
+# prepare-root activation as stage 1 so the generated /etc, /bin and
+# special directory entries are present in the image itself.
+mkdir -p /mnt/target/nixos/proc /mnt/target/nixos/sys \\
+    /mnt/target/nixos/dev /mnt/target/nixos/run
+mount -o bind /proc /mnt/target/nixos/proc
+mount -o bind /sys /mnt/target/nixos/sys
+mount -o bind /dev /mnt/target/nixos/dev
+mount -t tmpfs tmpfs /mnt/target/nixos/run
+IN_NIXOS_SYSTEMD_STAGE1=true /bin/busybox chroot /mnt/target/nixos \\
+    "/nix/store/$(basename "${TOPLEVEL}")/prepare-root"
+/bin/busybox chroot /mnt/target/nixos /bin/sh -c \\
+    'test -f /etc/fstab && test -L /bin/sh'
+echo "VMSTEP: activation ok"
+# prepare-root can leave its store and specialfs mounts behind.
+umount /mnt/target/nixos/run/keys 2>/dev/null || true
+umount /mnt/target/nixos/dev/shm 2>/dev/null || true
+umount /mnt/target/nixos/dev/pts 2>/dev/null || true
+umount /mnt/target/nixos/nix/store 2>/dev/null || true
+umount /mnt/target/nixos/run /mnt/target/nixos/dev \\
+    /mnt/target/nixos/sys /mnt/target/nixos/proc
+
 umount /nix/var /nix/store /mnt/target /mnt/nixstore /mnt/repo
 sync
 poweroff -f
@@ -336,7 +358,7 @@ QEMU_EXIT="${PIPESTATUS[0]}"
 [[ "$QEMU_EXIT" == "0" ]] || die "the formatter VM failed (exit $QEMU_EXIT, see build/vm.log)"
 for marker in "shares mounted" "modules loaded" "subvolumes created" \
     "copied $CLOSURE_COUNT store paths" "configuration staged" \
-    "registration ok" "db closure $CLOSURE_COUNT paths"; do
+    "registration ok" "db closure $CLOSURE_COUNT paths" "activation ok"; do
     grep -q "VMSTEP: $marker" "$BUILD_DIR/vm.log" || die "the VM never reported: $marker"
 done
 

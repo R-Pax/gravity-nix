@@ -12,6 +12,16 @@
   };
 
   outputs = inputs@{ self, nixpkgs, firn, ... }: {
+    # Expose the generic image configuration as an editable NixOS system so
+    # local changes do not require rebuilding the installer image each time.
+    nixosConfigurations.nixos-m4 = nixpkgs.lib.nixosSystem {
+      system = "aarch64-linux";
+      modules = [
+        self.nixosModules.default
+        ./image/default-config.nix
+      ];
+    };
+
     # The platform module plus the Gravity Mesa overlay, import this from any
     # nixOS configuration running on Gravity hardware.
     nixosModules.default = { ... }: {
