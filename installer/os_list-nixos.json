@@ -1,11 +1,11 @@
 {
   "os_list": [
     {
-      "name": "NixOS 26.05 (20261220T140032Z)",
+      "name": "NixOS 26.05 (20261220T204210Z)",
       "default_os_name": "NixOS",
       "boot_object": "m1n1.bin",
       "next_object": "m1n1/boot.bin",
-      "package": "nixos-26.05-gnome-20261220T140032Z.zip",
+      "package": "nixos-26.05-gnome-20261220T204210Z.zip",
       "icon": "gravity.icns",
       "supported_fw": [
         "26.6.2"
