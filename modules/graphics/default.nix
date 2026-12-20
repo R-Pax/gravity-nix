@@ -20,5 +20,22 @@ in
         package = mesa-gravity;
         extraPackages = [ mesa-gravity.opencl ];
       };
+
+    # Flatpak runtimes take the GL.host extensions from its unmanaged
+    # extension directory.
+    systemd.tmpfiles.settings.gravity-flatpak-graphics =
+      let
+        inherit (config.hardware.gravity.packages) gravity-flatpak-graphics;
+      in
+      lib.mkIf config.services.flatpak.enable (
+        lib.listToAttrs (
+          map (
+            extension:
+            lib.nameValuePair "/var/lib/flatpak/extension/${extension}" {
+              "L+".argument = "${gravity-flatpak-graphics}/share/flatpak/extension/${extension}";
+            }
+          ) gravity-flatpak-graphics.extensions
+        )
+      );
   };
 }

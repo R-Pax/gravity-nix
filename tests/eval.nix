@@ -1,3 +1,4 @@
+{ pkgs, ... }:
 {
   nixpkgs.hostPlatform = "aarch64-linux";
 
@@ -7,6 +8,12 @@
   };
 
   programs.steam.enable = true;
+  services.flatpak.enable = true;
+  xdg.portal = {
+    enable = true;
+    extraPortals = [ pkgs.xdg-desktop-portal-gtk ];
+    config.common.default = "*";
+  };
 
   boot.loader.systemd-boot.enable = true;
   fileSystems = {
