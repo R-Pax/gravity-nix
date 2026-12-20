@@ -1,0 +1,10 @@
+--- a/fex-4k.c
++++ b/fex-4k.c
+@@ -62,6 +62,7 @@
+ 	fex_argv[n++] = path;
+ 	for (int i = 3; i < argc; i++)
+ 		fex_argv[n++] = argv[i];
++	setenv("FEX_ROOTFS", "/run/gravity-x86/rootfs", 0);
+ 	execv(FEX, fex_argv);
+ 	perror("fex-4k: exec " FEX);
+ 	return 126;

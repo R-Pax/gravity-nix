@@ -7,6 +7,7 @@ final: prev: {
   gravity-battery = final.callPackage ./gravity-battery/package.nix { };
   gravity-firmware = final.callPackage ./gravity-firmware/package.nix { };
   gravity-remix-scripts = final.callPackage ./gravity-remix-scripts/package.nix { };
+  gravity-x86 = final.callPackage ./gravity-x86/package.nix { };
   liblzraven = final.callPackage ./liblzraven/package.nix { };
   linux-gravity = final.callPackage ./linux-gravity/package.nix {
     kernelPatches = [

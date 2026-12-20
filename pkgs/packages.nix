@@ -8,6 +8,7 @@ pkgs: {
     gravity-battery
     gravity-firmware
     gravity-remix-scripts
+    gravity-x86
     liblzraven
     linux-gravity
     m1n1-gravity
