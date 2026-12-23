@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Build the Gravity installer ZIP using gravity-nix source packages and
-# NixOS's own GRUB generation installer. No reference Gravity ZIP, COPR
-# kernel, Firn overlay, or custom boot hook is used.
+# NixOS's own GRUB generation installer.
 set -Eeuo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
