@@ -79,11 +79,10 @@ def check_stage1(repo, boot_object):
     require(len(lines) == 1, f"stage1 sidecar must contain exactly one line: {sidecar}")
     fields = lines[0].split()
     require(bool(fields), f"empty stage1 sidecar: {sidecar}")
-    require(1 <= len(fields) <= 2, f"invalid stage1 sidecar: {lines[0]!r}")
+    require(len(fields) == 2, f"stage1 sidecar must contain a hash and filename: {lines[0]!r}")
     require(re.fullmatch(r"[0-9a-fA-F]{64}", fields[0]) is not None, "invalid stage1 SHA-256")
-    if len(fields) == 2:
-        filename = fields[1][1:] if fields[1].startswith("*") else fields[1]
-        require(filename == os.path.basename(boot_object), "stage1 sidecar names another file")
+    filename = fields[1][1:] if fields[1].startswith("*") else fields[1]
+    require(filename == os.path.basename(boot_object), "stage1 sidecar names another file")
     require(digest.hexdigest().lower() == fields[0].lower(), "stage1 does not match its sidecar")
 
 
@@ -185,7 +184,14 @@ def check_archive(zip_path, catalog_path, build, repo, esp_volume_id):
                 require(info.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED),
                         f"ZIP member uses an unsupported compression method: {info.filename}")
                 mode = (info.external_attr >> 16) & 0xFFFF
+                file_type = stat.S_IFMT(mode)
                 require(not stat.S_ISLNK(mode), f"ZIP member is a symlink: {info.filename}")
+                if info.is_dir():
+                    require(file_type in (0, stat.S_IFDIR),
+                            f"ZIP directory has an invalid type: {info.filename}")
+                else:
+                    require(file_type in (0, stat.S_IFREG),
+                            f"ZIP file member is not a regular file: {info.filename}")
             name_set = set(names)
             required = {"boot.img", "root.img", "esp/m1n1/boot.bin", "esp/EFI/BOOT/BOOTAA64.EFI"}
             require(required <= name_set, f"ZIP is missing members: {sorted(required - name_set)}")
@@ -232,6 +238,33 @@ def debugfs_cat(image, member):
     return result.stdout
 
 
+def grub_menuentries(text):
+    """Extract balanced menuentry blocks, including entries inside submenus."""
+    lines = text.splitlines()
+    entries = []
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        if line.lstrip().startswith("#") or re.match(r"^\s*menuentry\s+", line) is None:
+            index += 1
+            continue
+        require("{" in line, f"GRUB menuentry has no opening brace: {line}")
+        depth = 0
+        block = []
+        for end in range(index, len(lines)):
+            current = lines[end]
+            block.append(current)
+            depth += current.count("{") - current.count("}")
+            require(depth >= 0, f"GRUB menuentry has unbalanced braces: {line}")
+            if end > index and depth == 0:
+                entries.append("\n".join(block))
+                index = end + 1
+                break
+        else:
+            raise CheckError(f"GRUB menuentry has no closing brace: {line}")
+    return entries
+
+
 def check_grub(path, boot_image, paths_path, root_uuid, boot_uuid):
     try:
         with open(path, encoding="utf-8") as handle:
@@ -243,42 +276,45 @@ def check_grub(path, boot_image, paths_path, root_uuid, boot_uuid):
     for key in ("toplevel", "kernel", "initrd"):
         require(isinstance(paths.get(key), str) and paths[key].startswith("/nix/store/"),
                 f"invalid evaluated {key} path: {paths.get(key)!r}")
-    active = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
-    require(re.search(r"(?m)^\s*menuentry\s+", active) is not None, "GRUB has no menu entry")
-    require("Configuration 1" in active, "GRUB has no initial generation entry")
-
-    search_uuids = re.findall(r"(?m)^\s*search\s+.*?--fs-uuid\s+(\S+)", active)
-    require(bool(search_uuids) and set(search_uuids) == {boot_uuid},
-            f"GRUB does not consistently select Boot UUID {boot_uuid}: {search_uuids}")
-    root_selectors = re.findall(r"(?:^|\s)root=(UUID=[^\s]+|fstab)(?=\s|$)", active)
-    require(bool(root_selectors), "GRUB has no usable root selector")
-    for selector in root_selectors:
-        if selector.startswith("UUID="):
-            require(selector == "UUID=" + root_uuid,
-                    f"GRUB selects the wrong root UUID: {selector}")
-        # root=fstab is validated against the actual restored fstab by DEEP=1.
-
-    linux_lines = re.findall(r"(?m)^\s*linux\s+([^\n]+)", active)
-    initrd_lines = re.findall(r"(?m)^\s*initrd\s+([^\n]+)", active)
-    require(bool(linux_lines) and bool(initrd_lines), "GRUB has no copied kernel/initrd")
+    entries = grub_menuentries(text)
+    require(bool(entries), "GRUB has no menu entry")
+    require(any("Configuration 1" in entry for entry in entries),
+            "GRUB has no initial generation entry")
     expected_kernel = os.path.basename(paths["kernel"]) + "-Image"
     expected_initrd = os.path.basename(paths["initrd"]) + "-initrd"
-    for line in linux_lines:
-        match = re.search(r"\(\$drive1\)/+kernels/([^\s]+)", line)
-        require(match is not None and match.group(1) == expected_kernel,
-                f"GRUB kernel does not match the evaluated kernel: {line}")
-        require(re.search(r"(?:^|\s)init=" + re.escape(paths["toplevel"]) + r"/init(?=\s|$)", line) is not None,
-                f"GRUB init does not match the evaluated toplevel: {line}")
-    for line in initrd_lines:
-        match = re.search(r"\(\$drive1\)/+kernels/([^\s]+)", line)
-        require(match is not None and match.group(1) == expected_initrd,
-                f"GRUB initrd does not match the evaluated initrd: {line}")
 
-    require(re.search(r"(?:^|\s)rootwait(?=\s|$)", active) is not None, "GRUB is missing rootwait")
-    require(re.search(r"(?:^|\s)idle=nop(?=\s|$)", active) is not None,
-            "GRUB is missing Gravity kernel parameters")
-    require("/gravity/Image" not in active and "/gravity/initrd" not in active,
-            "old custom boot paths remain")
+    for entry in entries:
+        active = "\n".join(line for line in entry.splitlines() if not line.lstrip().startswith("#"))
+        search_uuids = re.findall(r"(?m)^\s*search\s+.*?--fs-uuid\s+(\S+)", active)
+        require(bool(search_uuids) and set(search_uuids) == {boot_uuid},
+                f"GRUB entry does not select Boot UUID {boot_uuid}: {search_uuids}")
+        root_tokens = re.findall(r"(?:^|\s)root=([^\s]+)(?=\s|$)", active)
+        require(bool(root_tokens), "GRUB entry has no root selector")
+        for token in root_tokens:
+            require(token == "fstab" or token == "UUID=" + root_uuid,
+                    f"GRUB entry selects the wrong root: {token}")
+            # root=fstab is checked against the actual restored fstab in both modes.
+        require(re.search(r"(?:^|\s)rootwait(?=\s|$)", active) is not None,
+                "GRUB entry is missing rootwait")
+        require(re.search(r"(?:^|\s)idle=nop(?=\s|$)", active) is not None,
+                "GRUB entry is missing Gravity kernel parameters")
+        require("/gravity/Image" not in active and "/gravity/initrd" not in active,
+                "old custom boot paths remain in a GRUB entry")
+
+        linux_lines = re.findall(r"(?m)^\s*linux\s+([^\n]+)", active)
+        initrd_lines = re.findall(r"(?m)^\s*initrd\s+([^\n]+)", active)
+        require(bool(linux_lines) and bool(initrd_lines),
+                "GRUB entry has no copied kernel/initrd")
+        for line in linux_lines:
+            match = re.search(r"\(\$drive1\)/+kernels/([^\s]+)", line)
+            require(match is not None and match.group(1) == expected_kernel,
+                    f"GRUB kernel does not match the evaluated kernel: {line}")
+            require(re.search(r"(?:^|\s)init=" + re.escape(paths["toplevel"]) + r"/init(?=\s|$)", line) is not None,
+                    f"GRUB init does not match the evaluated toplevel: {line}")
+        for line in initrd_lines:
+            match = re.search(r"\(\$drive1\)/+kernels/([^\s]+)", line)
+            require(match is not None and match.group(1) == expected_initrd,
+                    f"GRUB initrd does not match the evaluated initrd: {line}")
 
     kernel_payload = debugfs_cat(boot_image, "/kernels/" + expected_kernel)
     require(hashlib.sha256(kernel_payload).hexdigest() == file_sha256(paths["kernel"] + "/Image"),
@@ -406,6 +442,40 @@ def resolve_restored_path(root, path):
     return current
 
 
+def check_source_tree(root, path):
+    """Return a source directory only after rejecting unsafe path components."""
+    root = os.path.abspath(root)
+    path = os.path.abspath(path)
+    require(os.path.commonpath([root, path]) == root,
+            f"source path is outside restored root: {path}")
+    require(not os.path.islink(root) and os.path.isdir(root),
+            f"restored root is missing or is a symlink: {root}")
+    current = root
+    for part in os.path.relpath(path, root).split(os.sep):
+        if part in ("", "."):
+            continue
+        current = os.path.join(current, part)
+        require(os.path.commonpath([root, current]) == root,
+                f"source path escapes its root: {current}")
+        require(not os.path.islink(current),
+                f"restored source path contains a symlink: {current}")
+    require(os.path.isdir(path) and not os.path.islink(path),
+            f"restored source directory is missing or is a symlink: {path}")
+    for base, dirs, files in os.walk(path, followlinks=False):
+        for name in dirs + files:
+            member = os.path.join(base, name)
+            mode = os.lstat(member).st_mode
+            require(not stat.S_ISLNK(mode),
+                    f"restored source tree contains a symlink: {member}")
+            if name in dirs:
+                require(stat.S_ISDIR(mode),
+                        f"restored source directory has an invalid type: {member}")
+            else:
+                require(stat.S_ISREG(mode),
+                        f"restored source file is not regular: {member}")
+    return path
+
+
 def check_fstab(root, fstab_path, root_uuid, boot_uuid, esp_uuid):
     require(os.path.isdir(root) and not os.path.islink(root),
             f"restored root is missing or is a symlink: {root}")
@@ -469,6 +539,10 @@ def main():
     tree_parser = subparsers.add_parser("root-tree")
     tree_parser.add_argument("--dump", required=True)
 
+    source_parser = subparsers.add_parser("source-tree")
+    source_parser.add_argument("--root", required=True)
+    source_parser.add_argument("--path", required=True)
+
     resolve_parser = subparsers.add_parser("resolve")
     resolve_parser.add_argument("--root", required=True)
     resolve_parser.add_argument("--path", required=True)
@@ -496,6 +570,8 @@ def main():
             check_grub(args.config, args.boot_image, args.paths, args.root_uuid, args.boot_uuid)
         elif args.command == "root-tree":
             check_root_tree(args.dump)
+        elif args.command == "source-tree":
+            print(check_source_tree(args.root, args.path))
         elif args.command == "resolve":
             print(resolve_restored_path(args.root, args.path))
         elif args.command == "fstab":

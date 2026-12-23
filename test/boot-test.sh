@@ -18,18 +18,26 @@ require_tools() {
 
 TEST=""
 QEMU_PID=""
+stop_qemu() {
+    local pid="$1"
+    [[ -n "$pid" ]] || return 0
+    if kill -0 "$pid" 2>/dev/null; then
+        kill "$pid" 2>/dev/null || true
+        for ((attempt = 0; attempt < 20; attempt++)); do
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 1
+        done
+        if kill -0 "$pid" 2>/dev/null; then
+            kill -KILL "$pid" 2>/dev/null || true
+        fi
+    fi
+    wait "$pid" 2>/dev/null || true
+}
 cleanup() {
     local rc=$?
     trap - EXIT
     set +e
-    if [[ -n "$QEMU_PID" ]] && kill -0 "$QEMU_PID" 2>/dev/null; then
-        kill "$QEMU_PID" 2>/dev/null
-        wait "$QEMU_PID" 2>/dev/null
-        if kill -0 "$QEMU_PID" 2>/dev/null; then
-            kill -KILL "$QEMU_PID" 2>/dev/null
-            wait "$QEMU_PID" 2>/dev/null
-        fi
-    fi
+    stop_qemu "$QEMU_PID"
     if (( rc == 0 )); then
         [[ -z "$TEST" ]] || rm -rf -- "$TEST"
     elif [[ -n "$TEST" ]]; then
@@ -105,8 +113,9 @@ ZIP_DIR="$(dirname -- "$ZIP")"
 ZIP_BASE="$(basename -- "$ZIP")"
 [[ -f "$ZIP_DIR/$ZIP_BASE.sha256" ]] || die "ZIP sidecar is missing: $ZIP_DIR/$ZIP_BASE.sha256"
 (cd "$ZIP_DIR" && sha256sum -c "$ZIP_BASE.sha256") || die "ZIP SHA-256 verification failed"
-python3 "$SCRIPT_DIR/verify_artifacts.py" archive --zip "$ZIP" --catalog "$CATALOG" \
-    --build "$BUILD" --repo "$REPO_DIR" --esp-volume-id "0x$ESP_VOL_ID" \
+# Run the full quick artifact check before booting so the GRUB kernel/initrd
+# payloads, actual fstab, and restored flake are verified as well as the ZIP.
+DEEP=0 ./test/verify-artifacts.sh \
     || die "catalog-selected ZIP does not match the scratch inputs"
 
 TEST="$(mktemp -d /tmp/gravity-nix-boot-test.XXXXXX)" || die "could not create a scratch directory"
@@ -146,17 +155,11 @@ for ((attempt = 0; attempt < 180; attempt++)); do
     sleep 5
 done
 if ! grep -aq 'nixos login:' "$TEST/console.log" 2>/dev/null; then
-    if kill -0 "$QEMU_PID" 2>/dev/null; then
-        kill "$QEMU_PID" 2>/dev/null || true
-    fi
-    wait "$QEMU_PID" 2>/dev/null || true
+    stop_qemu "$QEMU_PID"
     QEMU_PID=""
     die "the scratch boot did not reach 'nixos login:' within 900 seconds; see $TEST/console.log"
 fi
-if kill -0 "$QEMU_PID" 2>/dev/null; then
-    kill "$QEMU_PID" 2>/dev/null || true
-fi
-wait "$QEMU_PID" 2>/dev/null || true
+stop_qemu "$QEMU_PID"
 QEMU_PID=""
 
 if ! grep -aqF -- "Welcome to NixOS $NIXOS_VERSION" "$TEST/console.log"; then

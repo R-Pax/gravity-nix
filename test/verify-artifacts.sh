@@ -78,7 +78,9 @@ python3 "$PYTHON_CHECK" root-tree --dump "$TMP/root-tree.txt" || fail "root imag
 btrfs restore -i -S -r 256 "$BUILD/root.img" "$TMP/root" \
     --path-regex '^/etc(/.*)?$' >/dev/null 2>&1 \
     || fail "could not restore /etc from root.img"
-INSTALLED="$TMP/root/etc/nixos"
+INSTALLED="$(python3 "$PYTHON_CHECK" source-tree --root "$TMP/root" \
+    --path "$TMP/root/etc/nixos")" \
+    || fail "installed /etc/nixos is missing, symlinked, or has unsafe contents"
 [[ -d "$INSTALLED" && ! -L "$INSTALLED" ]] || fail "installed /etc/nixos is missing or is a symlink"
 
 if [[ "$DEEP" == 0 ]]; then
