@@ -57,11 +57,13 @@ bash test/boot-test.sh
 
 The artifact verifier compares the installed flake with the repository,
 evaluates the restored flake, checks the ZIP/ESP/GRUB/filesystem contents, and
-can inspect package binaries in a deep restore. Negative fixtures are used
-during review to confirm that these checks fail when content is corrupted.
+can inspect package binaries in a deep restore. During this review, negative
+fixtures were used to confirm that these checks fail when content is corrupted;
+they are not a committed self-test suite.
 
-No installer, reboot, flash, `/boot` write, ESP write, or garbage collection is
-performed by the build or these checks. The EDK2 script uses scratch copies and
-cannot validate the iBoot/m1n1/U-Boot chain; real j773g hardware testing is
-still required. See `installer/TESTING.md` for the installer workflow and
-hardware checklist.
+No installer, reboot, flash, garbage collection, or write to the Mac's actual
+`/boot` or ESP is performed by the build or these checks. The formatter does
+write scratch files under `build/` and `/tmp`, including a scratch `/boot`
+mount inside QEMU. The EDK2 script uses scratch copies and cannot validate the
+iBoot/m1n1/U-Boot chain; real j773g hardware testing is still required. See
+`installer/TESTING.md` for the installer workflow and hardware checklist.
