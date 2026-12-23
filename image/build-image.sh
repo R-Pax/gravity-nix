@@ -44,7 +44,15 @@ fi
 # Validate the retained installer input before removing the previous build.
 [[ -s "$REPO_DIR/boot/m1n1.bin" && -s "$REPO_DIR/boot/m1n1.bin.sha256" ]] \
     || die "the existing stage1 boot/m1n1.bin and sidecar are required"
-(cd "$REPO_DIR/boot" && sha256sum -c m1n1.bin.sha256) \
+mapfile -t stage1_sidecar_lines < "$REPO_DIR/boot/m1n1.bin.sha256" \
+    || die "could not read the stage1 sidecar"
+(( ${#stage1_sidecar_lines[@]} == 1 )) \
+    || die "the stage1 sidecar must contain exactly one entry"
+read -r stage1_hash stage1_name <<< "${stage1_sidecar_lines[0]}"
+[[ "$stage1_name" == "m1n1.bin" || "$stage1_name" == "*m1n1.bin" ]] \
+    || die "the stage1 sidecar must name exactly m1n1.bin"
+printf '%s  m1n1.bin\n' "$stage1_hash" \
+    | (cd "$REPO_DIR/boot" && sha256sum -c -) \
     || die "the retained stage1 does not match its sidecar"
 
 rm -rf -- "$BUILD_DIR" || die "could not clear the previous build directory: $BUILD_DIR"
@@ -216,6 +224,10 @@ mount -o bind /proc /mnt/target/nixos/proc
 mount -o bind /sys /mnt/target/nixos/sys
 mount -o bind /dev /mnt/target/nixos/dev
 mount -t tmpfs tmpfs /mnt/target/nixos/run
+# prepare-root expects /nix/store to be a mountpoint. The outer /nix/store
+# bind is outside this chroot, so expose the target store at its in-chroot
+# path as well; otherwise findmnt returns 1 before activation can start.
+mount --bind /mnt/target/nixos/nix/store /mnt/target/nixos/nix/store
 # The pinned prepare-root does not enable errexit itself. Invoke its own
 # Bash with -e so an activation failure cannot be hidden by its final if.
 IN_NIXOS_SYSTEMD_STAGE1=true /bin/busybox chroot /mnt/target/nixos \
@@ -247,16 +259,24 @@ echo "VMSTEP: esp-staged"
 
 cd /
 unmount_if_mounted() {
-    if umount "\$1" 2>/dev/null; then
-        return 0
-    fi
-    # mountpoint can miss bind mounts. Try the unmount anyway and use
-    # mountinfo as the authoritative check for a real remaining mount.
-    if grep -q " \$1 " /proc/self/mountinfo; then
-        echo "VMSTEP: unmount-failed \$1" >&2
-        cat /proc/self/mountinfo >&2
-        return 1
-    fi
+    local path="\$1"
+    local attempts=0
+    # A successful umount can expose another bind at the same path. Drain
+    # only mounts still present, and fail rather than ignoring a persistent
+    # mount or hiding a real unmount error.
+    while grep -q " \$path " /proc/self/mountinfo; do
+        attempts=\$((attempts + 1))
+        if [ "\$attempts" -gt 8 ]; then
+            echo "VMSTEP: unmount-failed \$path" >&2
+            cat /proc/self/mountinfo >&2
+            return 1
+        fi
+        if ! umount "\$path" 2>/dev/null; then
+            echo "VMSTEP: unmount-failed \$path" >&2
+            cat /proc/self/mountinfo >&2
+            return 1
+        fi
+    done
     return 0
 }
 for path in /boot/efi /boot /mnt/espout \
@@ -439,11 +459,6 @@ with zipfile.ZipFile(os.path.join(build_dir, zip_name), "w", zipfile.ZIP_DEFLATE
 print("ZIP written:", zip_name)
 PYEOF
 
-mkdir -p "$REPO_DIR/os"
-ln -f "$BUILD_DIR/$ZIP_NAME" "$REPO_DIR/os/$ZIP_NAME"
-(cd "$BUILD_DIR" && sha256sum "$ZIP_NAME") > "$BUILD_DIR/$ZIP_NAME.sha256"
-cp "$BUILD_DIR/$ZIP_NAME.sha256" "$REPO_DIR/os/$ZIP_NAME.sha256"
-
 python3 - "$BUILD_DIR/$ZIP_NAME" <<'PYEOF'
 import sys, zipfile
 with zipfile.ZipFile(sys.argv[1]) as archive:
@@ -458,6 +473,12 @@ with zipfile.ZipFile(sys.argv[1]) as archive:
         raise SystemExit("the old pinned Fedora ESP files are still present")
 print("ZIP integrity and required members verified")
 PYEOF
+
+# Publish only after the candidate has passed its own integrity checks.
+mkdir -p "$REPO_DIR/os"
+ln -f "$BUILD_DIR/$ZIP_NAME" "$REPO_DIR/os/$ZIP_NAME"
+(cd "$BUILD_DIR" && sha256sum "$ZIP_NAME") > "$BUILD_DIR/$ZIP_NAME.sha256"
+cp "$BUILD_DIR/$ZIP_NAME.sha256" "$REPO_DIR/os/$ZIP_NAME.sha256"
 
 log "Build complete"
 printf 'zip:      %s\n' "$BUILD_DIR/$ZIP_NAME"
