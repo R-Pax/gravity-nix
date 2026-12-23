@@ -12,7 +12,10 @@ require_tools() {
     done
 }
 
-SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+require_tools btrfs basename cmp debugfs dirname mkdir mktemp nix nix-instantiate python3 rm sha256sum
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" \
+    || fail "could not resolve the script directory"
 REPO_DIR="$(dirname -- "$SCRIPT_DIR")"
 BUILD="${1:-$REPO_DIR/build}"
 DEEP="${DEEP:-0}"
@@ -20,7 +23,6 @@ ZIP="${ZIP:-}"
 CATALOG="${CATALOG:-}"
 PYTHON_CHECK="$SCRIPT_DIR/verify_artifacts.py"
 [[ "$DEEP" == 0 || "$DEEP" == 1 ]] || fail "DEEP must be 0 or 1 (got $DEEP)"
-require_tools btrfs basename cmp debugfs dirname mkdir mktemp nix nix-instantiate python3 rm sha256sum
 [[ -d "$BUILD" ]] || fail "build directory does not exist: $BUILD"
 BUILD="$(cd -- "$BUILD" && pwd -P)" || fail "could not resolve build directory: $BUILD"
 CATALOG="${CATALOG:-$BUILD/os_list-nixos.json}"
@@ -121,7 +123,7 @@ PY
       };
       kernel = cfg.boot.kernelPackages.kernel.pname;
       beatdropdPackage = builtins.any (p: (p.pname or "") == "beatdropd") cfg.environment.systemPackages;
-      beatdropdService = builtins.hasAttr "beatdropd" cfg.systemd.services;
+      beatdropdService = cfg.systemd.services.beatdropd.enable or false;
       beatdropdUdev = builtins.any (p: (p.pname or "") == "beatdropd") cfg.services.udev.packages;
       beatdropdWireplumber = builtins.any (p: (p.pname or "") == "beatdropd") cfg.services.pipewire.wireplumber.configPackages;
     }' > "$TMP/installed-config.json" || fail "could not evaluate restored image settings"

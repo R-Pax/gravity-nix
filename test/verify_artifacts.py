@@ -9,6 +9,7 @@ import re
 import stat
 import sys
 import zipfile
+import zlib
 
 
 class CheckError(Exception):
@@ -71,7 +72,7 @@ def check_stage1(repo, boot_object):
     require(1 <= len(fields) <= 2, f"invalid stage1 sidecar: {lines[0]!r}")
     require(re.fullmatch(r"[0-9a-fA-F]{64}", fields[0]) is not None, "invalid stage1 SHA-256")
     if len(fields) == 2:
-        filename = fields[1].removeprefix("*")
+        filename = fields[1][1:] if fields[1].startswith("*") else fields[1]
         require(filename == os.path.basename(boot_object), "stage1 sidecar names another file")
     require(digest.hexdigest().lower() == fields[0].lower(), "stage1 does not match its sidecar")
 
@@ -89,6 +90,14 @@ def local_esp_files(root):
             relative = os.path.relpath(path, root)
             result[relative] = path
     return result
+
+
+def file_crc32(path):
+    crc = 0
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(4 * 1024 * 1024), b""):
+            crc = zlib.crc32(chunk, crc)
+    return crc & 0xFFFFFFFF
 
 
 def check_esp_archive(archive, build):
@@ -176,6 +185,13 @@ def check_archive(zip_path, catalog_path, build, repo):
             sizes = {info.filename: info.file_size for info in infos}
             require(sizes["boot.img"] == partition_size(boot), "boot.img size differs from catalog")
             require(sizes["root.img"] == partition_size(root), "root.img size differs from catalog")
+            for image in ("boot.img", "root.img"):
+                local_image = os.path.join(build, image)
+                require(os.path.isfile(local_image), f"local image is missing: {local_image}")
+                require(os.path.getsize(local_image) == sizes[image],
+                        f"local {image} size differs from the ZIP/catalog")
+                require(archive.getinfo(image).CRC == file_crc32(local_image),
+                        f"ZIP {image} differs from the local built image")
             check_esp_archive(archive, build)
     except (OSError, zipfile.BadZipFile, RuntimeError) as error:
         raise CheckError(f"could not inspect ZIP {zip_path}: {error}") from error
@@ -239,9 +255,14 @@ def check_package_file(files, store, fragment, predicate, description, executabl
             matches.append(path)
     require(bool(matches), f"restored /nix lacks {description}")
     path = sorted(matches)[0]
-    require(os.path.getsize(path) > 0, f"restored {description} is empty: {path}")
+    try:
+        size = os.path.getsize(path)
+        mode = os.lstat(path).st_mode
+    except OSError as error:
+        raise CheckError(f"could not inspect restored {description} {path}: {error}") from error
+    require(size > 0, f"restored {description} is empty: {path}")
     if executable:
-        require(os.lstat(path).st_mode & 0o111, f"restored {description} is not executable: {path}")
+        require(mode & 0o111, f"restored {description} is not executable: {path}")
 
 
 def parse_fstab(text):
@@ -356,6 +377,9 @@ def main():
             check_deep(args.store, args.root_uuid, args.boot_uuid, args.esp_uuid)
     except CheckError as error:
         print(f"FAIL: {error}", file=sys.stderr)
+        return 1
+    except (OSError, ValueError, IndexError, AttributeError, TypeError) as error:
+        print(f"FAIL: invalid artifact input: {error}", file=sys.stderr)
         return 1
     return 0
 

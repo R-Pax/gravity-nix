@@ -6,10 +6,6 @@
 # Usage: bash test/boot-test.sh
 set -Eeuo pipefail
 
-SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-REPO_DIR="$(dirname -- "$SCRIPT_DIR")"
-BUILD="$REPO_DIR/build"
-
 log() { printf '\033[1;36m==> %s\033[0m\n' "$*"; }
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 require_tools() {
@@ -39,7 +35,13 @@ cleanup() {
 trap cleanup EXIT
 trap 'printf "ERROR: command failed at line %s (exit %s): %s\n" "$LINENO" "$?" "$BASH_COMMAND" >&2' ERR
 
-require_tools nix nix-instantiate python3 cp find sort truncate mktemp timeout grep seq sleep
+require_tools nix nix-instantiate python3 cp dirname find sort truncate mktemp timeout grep sleep
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" \
+    || die "could not resolve the script directory"
+REPO_DIR="$(dirname -- "$SCRIPT_DIR")"
+BUILD="$REPO_DIR/build"
+
 [[ -f "$BUILD/root.img" && -f "$BUILD/boot.img" && -d "$BUILD/esp" ]] \
     || die "build/root.img, build/boot.img, and build/esp are required; run ./image/build-image.sh first"
 

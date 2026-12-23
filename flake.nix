@@ -29,7 +29,6 @@
         inherit system;
         modules = [
           self.nixosModules.default
-          ./image/platform.nix
           ./image/default-config.nix
         ];
       };
@@ -39,12 +38,16 @@
     {
       nixosConfigurations.nixos-m4 = nixosConfig;
 
-      # Keep the upstream platform module separate from image-specific
-      # platform, desktop, and boot choices. The ESP firmware loader uses the
-      # systemd initrd units provided by gravity-nix; newer nixpkgs makes
-      # systemd initrd mandatory and removes boot.initrd.systemd.enable.
+      # Keep image-specific platform policy in its own module, imported here
+      # so existing nixosModules.default consumers retain their settings.
+      # Desktop and boot/image choices remain in image/default-config.nix.
+      # The ESP firmware loader uses gravity-nix's systemd initrd units;
+      # newer nixpkgs removes boot.initrd.systemd.enable.
       nixosModules.default = {
-        imports = [ gravity-nix.nixosModules.default ];
+        imports = [
+          gravity-nix.nixosModules.default
+          ./image/platform.nix
+        ];
       };
 
       # These outputs let image/build-image.sh consume this exact evaluated

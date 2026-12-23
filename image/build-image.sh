@@ -3,11 +3,6 @@
 # NixOS's own GRUB generation installer.
 set -Eeuo pipefail
 
-SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-REPO_DIR="$(dirname -- "$SCRIPT_DIR")"
-BUILD_DIR="$REPO_DIR/build"
-ESP_DIR="$BUILD_DIR/esp"
-
 log() { printf '\033[1;36m==> %s\033[0m\n' "$*" >&2; }
 warn() { printf '\033[1;33mWARNING: %s\033[0m\n' "$*" >&2; }
 die() { printf '\033[1;31mERROR: %s\033[0m\n' "$*" >&2; exit 1; }
@@ -18,9 +13,15 @@ require_tools() {
     done
 }
 
-require_tools btrfs cat cp cpio date debugfs dumpe2fs find grep gzip install ln mkdir \
+require_tools btrfs cat cp cpio date debugfs dirname dumpe2fs find grep gzip install ln mkdir \
     mkfs.btrfs mkfs.ext4 mkfs.fat nix nix-instantiate nix-store python3 rm sha256sum \
     stat tee timeout truncate
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" \
+    || die "could not resolve the script directory"
+REPO_DIR="$(dirname -- "$SCRIPT_DIR")"
+BUILD_DIR="$REPO_DIR/build"
+ESP_DIR="$BUILD_DIR/esp"
 
 trap 'printf "ERROR: command failed at line %s (exit %s): %s\n" "$LINENO" "$?" "$BASH_COMMAND" >&2' ERR
 
@@ -39,6 +40,13 @@ if [[ -f "$BUILD_DIR/build.pid" ]]; then
         die "another image build is still running (PID $old_pid)"
     fi
 fi
+
+# Validate the retained installer input before removing the previous build.
+[[ -s "$REPO_DIR/boot/m1n1.bin" && -s "$REPO_DIR/boot/m1n1.bin.sha256" ]] \
+    || die "the existing stage1 boot/m1n1.bin and sidecar are required"
+(cd "$REPO_DIR/boot" && sha256sum -c m1n1.bin.sha256) \
+    || die "the retained stage1 does not match its sidecar"
+
 rm -rf -- "$BUILD_DIR" || die "could not clear the previous build directory: $BUILD_DIR"
 mkdir -p "$BUILD_DIR/gcroots" "$BUILD_DIR/vm" "$ESP_DIR/m1n1" \
     || die "could not create the build directories"
@@ -96,13 +104,12 @@ done
 
 UUIDS_JSON="$(nix-instantiate --eval --json --strict "$SCRIPT_DIR/uuids.nix")" \
     || die "could not evaluate image/uuids.nix"
-ROOT_UUID="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["rootUuid"])' <<<"$UUIDS_JSON")"
-BOOT_UUID="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["bootUuid"])' <<<"$UUIDS_JSON")"
-ESP_VOLUME_ID="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["espVolumeId"])' <<<"$UUIDS_JSON")"
-
-# These are the existing installer inputs, not files built by this script.
-[[ -s "$REPO_DIR/boot/m1n1.bin" && -s "$REPO_DIR/boot/m1n1.bin.sha256" ]] \
-    || die "the existing stage1 boot/m1n1.bin and sidecar are required"
+ROOT_UUID="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["rootUuid"])' <<<"$UUIDS_JSON")" \
+    || die "could not read rootUuid"
+BOOT_UUID="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["bootUuid"])' <<<"$UUIDS_JSON")" \
+    || die "could not read bootUuid"
+ESP_VOLUME_ID="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["espVolumeId"])' <<<"$UUIDS_JSON")" \
+    || die "could not read espVolumeId"
 
 # Keep the existing partition geometry and fixed bootstrap IDs. The temporary
 # EFI image is only used to run GRUB's installer offline; the ZIP carries the
@@ -316,7 +323,7 @@ for marker in "modules loaded" "subvolumes created" "registration ok" \
     grep -q "VMSTEP: $marker" "$BUILD_DIR/vm.log" \
         || die "the VM did not report: $marker"
 done
-if grep -q 'VMSTEP: shutdown-returned-without-power-off\|VMSTEP: shutdown-failed\|VMSTEP: mount-still-present' \
+if grep -q 'VMSTEP: shutdown-returned-without-power-off\|VMSTEP: shutdown-failed\|VMSTEP: mount-still-present\|VMSTEP: unmount-failed' \
     "$BUILD_DIR/vm.log"; then
     die "the formatter VM reported a shutdown or unmount failure"
 fi
@@ -355,11 +362,11 @@ fi
 python3 - "$ESP_DIR" <<'PYEOF'
 import os, sys
 root = sys.argv[1]
-files = [os.path.relpath(os.path.join(base, name), root)
-         for base, dirs, names in os.walk(root) for name in names]
-lower = {name.lower() for name in files}
-if not any(name.endswith('.efi') and ('boot' in name or 'grub' in name) for name in lower):
-    raise SystemExit(f"no GRUB EFI binary found in ESP: {sorted(files)}")
+files = {os.path.relpath(os.path.join(base, name), root)
+         for base, dirs, names in os.walk(root) for name in names}
+required = {"EFI/BOOT/BOOTAA64.EFI", "m1n1/boot.bin"}
+if not required <= files:
+    raise SystemExit(f"ESP is missing required files {sorted(required - files)}: {sorted(files)}")
 print("ESP files:", *sorted(files), sep="\n  ")
 PYEOF
 
@@ -368,7 +375,7 @@ python3 - "$BUILD_DIR" "$ZIP_NAME" "$ESP_PART_BYTES" "$BOOT_PART_BYTES" "$ROOT_P
 import json, os, sys, zipfile
 build_dir, zip_name, esp_bytes, boot_bytes, root_bytes, esp_volume_id = sys.argv[1:7]
 entry = {
-    "name": "NixOS Gravity j773g (" + zip_name.removeprefix("nixos-gravity-j773g-").removesuffix(".zip") + ")",
+    "name": "NixOS Gravity j773g (" + zip_name[len("nixos-gravity-j773g-") : -4] + ")",
     "default_os_name": "NixOS",
     "boot_object": "m1n1.bin",
     "next_object": "m1n1/boot.bin",
