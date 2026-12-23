@@ -1,43 +1,36 @@
 #!/usr/bin/env bash
-# Evaluates the platform and image modules outside the flake: the flake only
-# sees git-tracked files and the kernel assets are deliberately gitignored, so
-# the evaluation runs against the nixpkgs and Firn revisions pinned in
-# flake.lock.
-#
-# Usage: bash test/evaluate.sh
+# Evaluate the exact flake configuration used by the image builder.
 set -Eeuo pipefail
+REPO_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+cd "$REPO_DIR"
+NIX=(nix --extra-experimental-features 'nix-command flakes')
 
-SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-REPO_DIR="$(dirname -- "$SCRIPT_DIR")"
+"${NIX[@]}" eval --raw .#nixosConfigurations.nixos-m4.config.system.build.toplevel.drvPath
+printf '\n'
+"${NIX[@]}" eval --raw .#packages.aarch64-linux.image-install-bootloader.drvPath
+printf '\n'
+"${NIX[@]}" eval --raw .#packages.aarch64-linux.image-m1n1.drvPath
+printf '\n'
 
-log() { printf '\033[1;36m==> %s\033[0m\n' "$*"; }
-die() { printf '\033[1;31mERROR: %s\033[0m\n' "$*" >&2; exit 1; }
-
-# Read a flake input's locked revision out of flake.lock.
-read_lock_rev() {
-    python3 - "$REPO_DIR/flake.lock" "$1" <<'PYEOF'
-import json, sys
-lock, input_name = sys.argv[1], sys.argv[2]
-root = json.load(open(lock))
-node = root["nodes"][root["root"]]["inputs"][input_name]
-print(root["nodes"][node]["locked"]["rev"])
-PYEOF
+check_json() {
+    local attr="$1" expected="$2" actual
+    actual="$("${NIX[@]}" eval --json ".#nixosConfigurations.nixos-m4.config.$attr")"
+    [[ "$actual" == "$expected" ]] || {
+        printf 'FAIL: %s: expected %s, got %s\n' "$attr" "$expected" "$actual" >&2
+        exit 1
+    }
 }
+check_json hardware.gravity.audio.enable false
+check_json hardware.gravity.platform.enable false
+check_json hardware.gravity.video.enable false
+check_json hardware.gravity.firmware.loadFromEsp true
+check_json hardware.gravity.firmware.update.enable false
+check_json boot.loader.grub.enable true
+check_json boot.loader.grub.copyKernels true
+check_json boot.loader.grub.configurationLimit 5
+check_json boot.loader.grub.efiInstallAsRemovable true
+check_json boot.loader.efi.canTouchEfiVariables false
 
-NIXPKGS_REV="$(read_lock_rev nixpkgs)" || die "could not read nixpkgs from flake.lock"
-FIRN_REV="$(read_lock_rev firn)" || die "could not read firn from flake.lock"
-
-log "Resolving the pinned nixpkgs ($NIXPKGS_REV)"
-NIXPKGS_PATH="$(nix --extra-experimental-features 'nix-command flakes' flake metadata --json "github:NixOS/nixpkgs/$NIXPKGS_REV" \
-    | python3 -c 'import json, sys; print(json.load(sys.stdin)["path"])')" \
-    || die "could not resolve the pinned nixpkgs revision (network?)"
-
-log "Resolving the pinned Firn ($FIRN_REV)"
-FIRN_PATH="$(nix --extra-experimental-features 'nix-command flakes' flake metadata --json "github:Youwes09/Firn/$FIRN_REV" \
-    | python3 -c 'import json, sys; print(json.load(sys.stdin)["path"])')" \
-    || die "could not resolve the pinned Firn revision (network?)"
-
-log "Evaluating the platform and image modules"
-nix-instantiate --eval --strict --show-trace \
-    --argstr nixpkgsPath "$NIXPKGS_PATH" --argstr firnPath "$FIRN_PATH" \
-    "$SCRIPT_DIR/module-eval.nix"
+kernel="$("${NIX[@]}" eval --raw .#nixosConfigurations.nixos-m4.config.boot.kernelPackages.kernel.pname)"
+[[ "$kernel" == linux-gravity ]] || { echo "FAIL: kernel is $kernel" >&2; exit 1; }
+echo 'evaluate.sh: all checks passed'

@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
-# Boots the real built image (ESP + boot.img + root.img) in qemu. m1n1/u-boot
-# cannot run on the virt machine, so edk2 boots the ESP's shim/grub directly;
-# the rest of the chain (GRUB config, Gravity kernel, NixOS stage-1 on btrfs)
-# is exactly what the image ships. Works on scratch copies so the build
-# artifacts stay untouched.
+# Optional EDK2 -> GRUB -> Gravity kernel/initrd smoke test on scratch copies.
+# It cannot run iBoot, m1n1 stage1/stage2, or U-Boot on the virt machine and
+# is not a j773g hardware boot test. The build artifacts stay untouched.
 #
 # TCG instead of KVM on purpose: under KVM the 16k guest kernel on a 16k host
 # stalls with dead RCU grace periods at any gic-version, while the same image
@@ -47,7 +45,7 @@ cp "$BUILD/boot.img" "$TEST/boot.img"
 
 log "Building the ESP"
 truncate -s 524288000 "$TEST/esp.vfat"
-mkfs.vfat -i "$ESP_VOL_ID" "$TEST/esp.vfat"
+mkfs.vfat -F 32 -i "$ESP_VOL_ID" "$TEST/esp.vfat"
 cd "$BUILD/esp"
 find . -mindepth 1 -type d | sort | while read -r dir; do
     mmd -i "$TEST/esp.vfat" "::${dir#./}"
@@ -77,8 +75,8 @@ done
 kill "$QEMU_PID" 2>/dev/null
 wait "$QEMU_PID" 2>/dev/null || true
 
-for marker in "Booting \`NixOS 26.05 (Gravity kernel)'" "nixos login:"; do
+for marker in "nixos login:"; do
     grep -aq "$marker" "$TEST/console.log" \
         || { echo "the boot never reached: $marker"; exit 1; }
 done
-echo "boot test passed: GRUB, the Gravity kernel and stage-1 all came up"
+echo "EDK2/GRUB/kernel smoke test passed; the Apple m1n1/U-Boot chain was not tested"

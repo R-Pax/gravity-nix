@@ -1,45 +1,61 @@
 {
   "nodes": {
-    "firn": {
+    "flake-compat": {
+      "locked": {
+        "lastModified": 1761640442,
+        "narHash": "sha256-AtrEP6Jmdvrqiv4x2xa5mrtaIp3OEe8uBYCDZDS+hu8=",
+        "owner": "nix-community",
+        "repo": "flake-compat",
+        "rev": "4a56054d8ffc173222d09dad23adf4ba946c8884",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nix-community",
+        "repo": "flake-compat",
+        "type": "github"
+      }
+    },
+    "gravity-nix": {
       "inputs": {
+        "flake-compat": "flake-compat",
         "nixpkgs": [
           "nixpkgs"
         ]
       },
       "locked": {
-        "lastModified": 1795099610,
-        "narHash": "sha256-/K2vYQFQbz0EBWsbiM5KrQZPP0zUBlS5IRviZyvYuoU=",
+        "lastModified": 1797740055,
+        "narHash": "sha256-3bAEI+zEFapUyPQ4c9LJzLhO9P1waXqHZHlebMZ+TmA=",
         "owner": "Youwes09",
-        "repo": "Firn",
-        "rev": "28da0767905094c9daa1bceeedbbf14a1161702a",
+        "repo": "gravity-nix",
+        "rev": "fe26880e3e3e4d69740cb8f2093fa5b45ba62a40",
         "type": "github"
       },
       "original": {
         "owner": "Youwes09",
-        "repo": "Firn",
-        "rev": "28da0767905094c9daa1bceeedbbf14a1161702a",
+        "repo": "gravity-nix",
+        "rev": "fe26880e3e3e4d69740cb8f2093fa5b45ba62a40",
         "type": "github"
       }
     },
     "nixpkgs": {
       "locked": {
-        "lastModified": 1797455030,
-        "narHash": "sha256-Hfj9Ae0p9fi2b+O5NY3ohlPrzF4oZhR4WtuWeVP8AvY=",
+        "lastModified": 1797460341,
+        "narHash": "sha256-NxW4dvb9hbBje56jymYsBWiG0ychvcbDJknuLDnO7zE=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "5d67bbb77f884d1241d78cc7037efa20762c5294",
+        "rev": "23bf3288d87fd6d46b0f2ef6e7050b770839f5d6",
         "type": "github"
       },
       "original": {
         "owner": "NixOS",
-        "ref": "nixos-26.05",
         "repo": "nixpkgs",
+        "rev": "23bf3288d87fd6d46b0f2ef6e7050b770839f5d6",
         "type": "github"
       }
     },
     "root": {
       "inputs": {
-        "firn": "firn",
+        "gravity-nix": "gravity-nix",
         "nixpkgs": "nixpkgs"
       }
     }

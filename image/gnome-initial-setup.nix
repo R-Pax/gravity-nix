@@ -1,15 +1,11 @@
 # GNOME Initial Setup on the pinned NixOS 26.05 modules. The upstream module
-# disables the GDM-side wizard and its package skips account creation, so this
-# module replaces that wiring and lets the first boot create the user instead
-# of shipping a fixed account.
+# Keeps GNOME first-boot account creation without shipping a fixed account.
+# The locked GDM already includes the session-path fix; the remaining changes
+# retain the account, password, vendor configuration, and PAM wiring needed by
+# this image.
 { config, lib, pkgs, ... }:
 
 let
-  # GDM 50.3 only searches its own data directory for session files. Search
-  # the XDG data directories as upstream GDM does so the Nix store session is
-  # visible instead of hiding the wizard behind a missing session file.
-  gdmSessionPathPatch = ./gdm-initial-setup-session-path.patch;
-
   # NixOS owns the software page and manages locale and timezone according to
   # its own settings. Keep Account and Password visible so AccountsService can
   # create the chosen user and home during first boot.
@@ -44,10 +40,6 @@ in
 {
   nixpkgs.overlays = [
     (final: prev: {
-      gdm = prev.gdm.overrideAttrs (old: {
-        patches = (old.patches or [ ]) ++ [ gdmSessionPathPatch ];
-      });
-
       accountsservice = prev.accountsservice.overrideAttrs (old: {
         # GNOME creates the first user as an administrator. AccountsService
         # already adds wheel; include the other desktop groups in the same

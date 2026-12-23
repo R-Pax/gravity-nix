@@ -1,74 +1,52 @@
-# gravity-nixos
+# gravity-nixos installer image
 
-nixOS support for Gravity Linux on Apple Silicon Macs, currently the M4 Mac mini (j773g).
-The kernel itself is not built here, it comes prebuilt from Gravity's Fedora COPR repo
-and gets re-wrapped into nixOS assets.
+This branch builds a NixOS installation ZIP for Gravity's existing macOS
+installer, targeting the M4 Mac mini (`j773g`). It uses the pinned
+`Youwes09/gravity-nix` flake input for the Gravity kernel, m1n1 stage2, U-Boot,
+Mesa, beatdropd, and ESP firmware loader. It does not copy those packages or
+use the COPR kernel, Firn overlay, reference-ZIP boot files, or custom boot
+hook.
 
-# Structure
+The first image keeps EFI + Boot + Root, fixed bootstrap filesystem IDs, NixOS
+GRUB generations, and the existing GNOME first-boot compatibility module.
+`hardware.gravity.audio.enable` is false; beatdropd is present as a package but
+its services and audio policy are not enabled. Stage1 is not built: the
+existing `boot/m1n1.bin` and its sidecar remain installer inputs.
 
-## gravity.nix
+`nixos-26.05` was tried first. Gravity-nix `fe26880` did not evaluate against
+that revision, so this branch uses gravity-nix's locked nixpkgs revision
+`23bf3288d87fd6d46b0f2ef6e7050b770839f5d6` (nixos-unstable). This is not a
+stable-release claim.
 
-The platform module: the prebuilt Gravity kernel, its vendor firmware, the initrd
-and the boot settings the hardware needs. Import it into any nixOS configuration,
-the desktop and the personal config stay in the importing repo.
+## Build
 
-## fetch
+Run on aarch64 Linux with about 25 GiB free and enough memory for the Nix and
+QEMU builds:
 
-fetch-kernel.sh downloads the newest kernel RPMs from the COPR repo, extracts
-vmlinuz/modules/config/DTB into assets/ and patches the kernel release in
-gravity.nix. The vendor firmware is not in COPR, it is extracted from Gravity's
-ESP on the first run and kept as-is afterwards.
-
-## image
-
-build-image.sh produces the package zip the Gravity macOS installer consumes:
-an esp/ directory pulled byte-identically from the reference Gravity zip, a
-Boot partition image with the GRUB menuentry and a Root partition image with
-a complete nixOS closure on btrfs subvolumes, carrying a generic GNOME
-configuration that imports the platform module. The root image is populated
-inside a throwaway qemu VM, so the whole build runs as an unprivileged user.
-
-## installer
-
-os_list-nixos.json is the installer catalog entry that points at the package
-zip, same shape as the official GNOME entry but for j773g. Together with the
-tracked boot object in boot/ and a built zip in os/ the repository root is a
-working Gravity installer repository; TESTING.md has the recipe.
-
-# Usage
-
-1. Fetch the kernel assets (needs network for COPR):
-
-```
-./fetch/fetch-kernel.sh
-```
-
-2. Import the module from your flake:
-
-```nix
-inputs.gravity-nixos.url = "github:R-Pax/gravity-nixos";
-
-# in your nixosConfigurations modules:
-gravity-nixos.nixosModules.default
-```
-
-3. Build.
-
-assets/ is gitignored, it is reproducible from the COPR repo plus the ESP firmware.
-The installer package zip is built on demand:
-
-```
+```sh
+nix flake lock
 ./image/build-image.sh
 ```
 
-For local edits to the default configuration, use an explicit `path:` URL so
-Nix includes the gitignored `assets/` directory:
+The script builds in `build/`, writes the ZIP and catalog there, and links the
+ZIP and SHA-256 sidecar into `os/`. It uses QEMU only as an unprivileged image
+formatter. A successful build is not a hardware boot test.
 
+The VM formatter requires a final success marker after unmounts and `sync`,
+and also requires QEMU to exit successfully. The EDK2 test in `test/boot-test.sh`
+cannot validate the iBoot/m1n1/U-Boot chain; real j773g hardware testing is
+still required.
+
+## Tests
+
+```sh
+./test/evaluate.sh
+# after a build:
+./test/verify-artifacts.sh
+# optional full /nix restore and target-fstab/package-binary checks:
+DEEP=1 ./test/verify-artifacts.sh
 ```
-nixos-rebuild switch --flake "path:$PWD#nixos-m4"
-```
 
-A plain Git flake URL omits `assets/`; a clean Git archive still needs the
-assets supplied separately. The installed `/etc/nixos` flake carries its own
-relative input trees and exports `nixos-m4` for offline rebuilds.
-
+No installer, reboot, flash, `/boot` write, or ESP write is performed by the
+build. The EDK2 script is only an optional scratch-image smoke test; it does
+not validate the Apple m1n1/U-Boot chain.
