@@ -145,6 +145,10 @@ print(candidates[0])
 PY
 )" || die "could not identify the Nix package in the image closure"
 
+PREPARE_ROOT_BASH="$(python3 -c 'import sys; first = open(sys.argv[1], encoding="utf-8").readline().strip(); assert first.startswith("#!"); print(first[2:].strip())' "$TOPLEVEL/prepare-root")" \
+    || die "could not determine the prepare-root Bash interpreter"
+[[ -x "$PREPARE_ROOT_BASH" ]] || die "prepare-root Bash interpreter is not executable: $PREPARE_ROOT_BASH"
+
 # This init runs only in the throwaway formatter VM. It never boots the Mac or
 # touches its ESP. The final marker is printed only after every mount is
 # removed and sync completes; a poweroff that returns is a build failure.
@@ -212,8 +216,11 @@ mount -o bind /proc /mnt/target/nixos/proc
 mount -o bind /sys /mnt/target/nixos/sys
 mount -o bind /dev /mnt/target/nixos/dev
 mount -t tmpfs tmpfs /mnt/target/nixos/run
+# The pinned prepare-root does not enable errexit itself. Invoke its own
+# Bash with -e so an activation failure cannot be hidden by its final if.
 IN_NIXOS_SYSTEMD_STAGE1=true /bin/busybox chroot /mnt/target/nixos \
-    "/nix/store/${TOPLEVEL##*/}/prepare-root"
+    "${PREPARE_ROOT_BASH}" -e "/nix/store/${TOPLEVEL##*/}/prepare-root" \
+    || { echo "VMSTEP: activation-failed" >&2; exit 1; }
 /bin/busybox chroot /mnt/target/nixos /bin/sh -c \
     'test -f /etc/fstab && test -L /bin/sh'
 echo "VMSTEP: activation ok"
@@ -328,7 +335,7 @@ for marker in "modules loaded" "subvolumes created" "registration ok" \
     grep -q "VMSTEP: $marker" "$BUILD_DIR/vm.log" \
         || die "the VM did not report: $marker"
 done
-if grep -q 'VMSTEP: shutdown-returned-without-power-off\|VMSTEP: shutdown-failed\|VMSTEP: mount-still-present\|VMSTEP: unmount-failed' \
+if grep -q 'VMSTEP: shutdown-returned-without-power-off\|VMSTEP: shutdown-failed\|VMSTEP: mount-still-present\|VMSTEP: unmount-failed\|VMSTEP: activation-failed' \
     "$BUILD_DIR/vm.log"; then
     die "the formatter VM reported a shutdown or unmount failure"
 fi
