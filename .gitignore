@@ -3,5 +3,6 @@ result-*
 assets
 build
 os
+.gravity-nix-build.lock
 __pycache__/
 *.py[cod]

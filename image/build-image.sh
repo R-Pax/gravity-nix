@@ -13,7 +13,7 @@ require_tools() {
     done
 }
 
-require_tools btrfs cat cp cpio date debugfs dirname dumpe2fs find grep gzip install ln mkdir \
+require_tools btrfs cat cp cpio date debugfs dirname dumpe2fs find flock grep gzip install ln mkdir \
     mkfs.btrfs mkfs.ext4 mkfs.fat nix nix-instantiate nix-store python3 rm sha256sum \
     stat tee timeout truncate
 
@@ -22,6 +22,13 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)" \
 REPO_DIR="$(dirname -- "$SCRIPT_DIR")"
 BUILD_DIR="$REPO_DIR/build"
 ESP_DIR="$BUILD_DIR/esp"
+LOCK_FILE="$REPO_DIR/.gravity-nix-build.lock"
+
+# Hold an atomic lock for the whole build, before inspecting or deleting any
+# previous build state. The lock file is deliberately retained; flock releases
+# the lock on process exit without a stale-PID or unlink race.
+exec 9>"$LOCK_FILE" || die "could not open build lock: $LOCK_FILE"
+flock -n 9 || die "another image build is still running (lock $LOCK_FILE)"
 
 trap 'printf "ERROR: command failed at line %s (exit %s): %s\n" "$LINENO" "$?" "$BASH_COMMAND" >&2' ERR
 
@@ -30,16 +37,6 @@ AVAILABLE_KIB="$(python3 -c 'import os,sys; s = os.statvfs(sys.argv[1]); print(s
 [[ "$AVAILABLE_KIB" =~ ^[0-9]+$ ]] || die "could not parse the free-space measurement: $AVAILABLE_KIB"
 (( AVAILABLE_KIB / 1024 / 1024 >= 25 )) \
     || die "the build needs about 25 GiB free (found $(( AVAILABLE_KIB / 1024 / 1024 )) GiB)"
-
-# Do not delete a build that is still running. A malformed PID file is unsafe
-# to ignore; a stale numeric PID is harmless.
-if [[ -f "$BUILD_DIR/build.pid" ]]; then
-    old_pid="$(cat "$BUILD_DIR/build.pid")" || die "could not read $BUILD_DIR/build.pid"
-    [[ "$old_pid" =~ ^[0-9]+$ ]] || die "invalid PID in $BUILD_DIR/build.pid: $old_pid"
-    if kill -0 "$old_pid" 2>/dev/null; then
-        die "another image build is still running (PID $old_pid)"
-    fi
-fi
 
 # Validate the retained installer input before removing the previous build.
 [[ -s "$REPO_DIR/boot/m1n1.bin" && -s "$REPO_DIR/boot/m1n1.bin.sha256" ]] \
@@ -58,9 +55,6 @@ printf '%s  m1n1.bin\n' "$stage1_hash" \
 rm -rf -- "$BUILD_DIR" || die "could not clear the previous build directory: $BUILD_DIR"
 mkdir -p "$BUILD_DIR/gcroots" "$BUILD_DIR/vm" "$ESP_DIR/m1n1" \
     || die "could not create the build directories"
-printf '%s\n' "$$" > "$BUILD_DIR/build.pid" || die "could not write the build PID file"
-trap 'rm -f -- "$BUILD_DIR/build.pid"' EXIT
-
 NIX_FLAGS=(--extra-experimental-features 'nix-command flakes')
 cd "$REPO_DIR" || die "could not enter $REPO_DIR"
 
