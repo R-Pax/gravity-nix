@@ -406,6 +406,20 @@ def resolve_restored_path(root, path):
     return current
 
 
+def check_fstab(root, fstab_path, root_uuid, boot_uuid, esp_uuid):
+    require(os.path.isdir(root) and not os.path.islink(root),
+            f"restored root is missing or is a symlink: {root}")
+    require(os.path.lexists(fstab_path), f"actual restored /etc/fstab is missing: {fstab_path}")
+    resolved_fstab = resolve_restored_path(root, fstab_path)
+    try:
+        with open(resolved_fstab, encoding="utf-8") as handle:
+            fstab_text = handle.read()
+    except (OSError, UnicodeError) as error:
+        raise CheckError(f"could not read actual restored fstab {resolved_fstab}: {error}") from error
+    require(fstab_matches(fstab_text, root_uuid, boot_uuid, esp_uuid),
+            f"actual restored /etc/fstab is invalid: {resolved_fstab}")
+
+
 def check_deep(store, root, fstab_path, root_uuid, boot_uuid, esp_uuid):
     require(os.path.isdir(root) and not os.path.islink(root),
             f"restored root is missing or is a symlink: {root}")
@@ -430,16 +444,7 @@ def check_deep(store, root, fstab_path, root_uuid, boot_uuid, esp_uuid):
         lambda rel, first: os.path.basename(rel).startswith("libGLX_mesa.so") and "/lib/" in rel,
         "Gravity Mesa GLX library",
     )
-
-    require(os.path.lexists(fstab_path), f"actual restored /etc/fstab is missing: {fstab_path}")
-    resolved_fstab = resolve_restored_path(root, fstab_path)
-    try:
-        with open(resolved_fstab, encoding="utf-8") as handle:
-            fstab_text = handle.read()
-    except (OSError, UnicodeError) as error:
-        raise CheckError(f"could not read actual restored fstab {resolved_fstab}: {error}") from error
-    require(fstab_matches(fstab_text, root_uuid, boot_uuid, esp_uuid),
-            f"actual restored /etc/fstab is invalid: {resolved_fstab}")
+    check_fstab(root, fstab_path, root_uuid, boot_uuid, esp_uuid)
     print("DEEP actual-fstab and package binary checks: OK")
 
 
@@ -464,6 +469,17 @@ def main():
     tree_parser = subparsers.add_parser("root-tree")
     tree_parser.add_argument("--dump", required=True)
 
+    resolve_parser = subparsers.add_parser("resolve")
+    resolve_parser.add_argument("--root", required=True)
+    resolve_parser.add_argument("--path", required=True)
+
+    fstab_parser = subparsers.add_parser("fstab")
+    fstab_parser.add_argument("--root", required=True)
+    fstab_parser.add_argument("--fstab", required=True)
+    fstab_parser.add_argument("--root-uuid", required=True)
+    fstab_parser.add_argument("--boot-uuid", required=True)
+    fstab_parser.add_argument("--esp-uuid", required=True)
+
     deep_parser = subparsers.add_parser("deep")
     deep_parser.add_argument("--store", required=True)
     deep_parser.add_argument("--root", required=True)
@@ -480,6 +496,10 @@ def main():
             check_grub(args.config, args.boot_image, args.paths, args.root_uuid, args.boot_uuid)
         elif args.command == "root-tree":
             check_root_tree(args.dump)
+        elif args.command == "resolve":
+            print(resolve_restored_path(args.root, args.path))
+        elif args.command == "fstab":
+            check_fstab(args.root, args.fstab, args.root_uuid, args.boot_uuid, args.esp_uuid)
         elif args.command == "deep":
             check_deep(args.store, args.root, args.fstab, args.root_uuid, args.boot_uuid, args.esp_uuid)
     except CheckError as error:

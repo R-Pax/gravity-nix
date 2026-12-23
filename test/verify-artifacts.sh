@@ -81,6 +81,41 @@ btrfs restore -i -S -r 256 "$BUILD/root.img" "$TMP/root" \
 INSTALLED="$TMP/root/etc/nixos"
 [[ -d "$INSTALLED" && ! -L "$INSTALLED" ]] || fail "installed /etc/nixos is missing or is a symlink"
 
+if [[ "$DEEP" == 0 ]]; then
+    # GRUB uses root=fstab. Resolve its absolute symlink chain without ever
+    # following a link into the host root. If it enters /nix/store, restore
+    # only the missing store objects needed by that chain; DEEP=1 restores all
+    # of /nix later and performs the same fstab check there.
+    resolved_fstab=""
+    for attempt in 1 2 3 4 5 6 7 8; do
+        resolved_fstab="$(python3 "$PYTHON_CHECK" resolve --root "$TMP/root" \
+            --path "$TMP/root/etc/fstab")" || fail "could not resolve restored /etc/fstab"
+        if [[ -e "$resolved_fstab" ]]; then
+            break
+        fi
+        relative_fstab="${resolved_fstab#"$TMP/root/"}"
+        [[ "$relative_fstab" != "$resolved_fstab" ]] \
+            || fail "resolved fstab is outside the restored root: $resolved_fstab"
+        if [[ "$relative_fstab" =~ ^nix/store/([^/]+)(/.*)?$ ]]; then
+            store_package="${BASH_REMATCH[1]}"
+        else
+            fail "restored fstab target is missing outside /nix/store: $resolved_fstab"
+        fi
+        escaped_package="$(python3 -c 'import re,sys; print(re.escape(sys.argv[1]))' "$store_package")" \
+            || fail "could not escape the fstab store dependency"
+        # Include ancestors so btrfs restore does not prune the traversal.
+        btrfs restore -i -S -r 256 "$BUILD/root.img" "$TMP/root" \
+            --path-regex "^/nix(/store(/$escaped_package(/.*)?)?)?\$" >/dev/null 2>&1 \
+            || fail "could not restore fstab dependency $store_package"
+    done
+    [[ -n "$resolved_fstab" && -e "$resolved_fstab" ]] \
+        || fail "could not resolve restored /etc/fstab after $attempt dependency attempts"
+    python3 "$PYTHON_CHECK" fstab --root "$TMP/root" --fstab "$TMP/root/etc/fstab" \
+        --root-uuid "$ROOT_UUID" --boot-uuid "$BOOT_UUID" --esp-uuid "$ESP_UUID" \
+        || fail "actual restored fstab verification failed"
+    echo "Actual restored /etc/fstab checks: OK"
+fi
+
 # Compare the installed source bytes, then evaluate the restored flake. This
 # checks behavior and freshness without grepping source text for settings.
 for relative in flake.nix flake.lock README.md LICENSE; do

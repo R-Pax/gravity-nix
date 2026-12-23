@@ -52,7 +52,12 @@ cd "$REPO_DIR" || die "could not enter $REPO_DIR"
     || die "build/root.img, build/boot.img, and build/esp are required; run ./image/build-image.sh first"
 
 NIX=(nix --extra-experimental-features 'nix-command flakes')
-TOOL_OUTPUTS="$("${NIX[@]}" build --no-update-lock-file nixpkgs#qemu nixpkgs#mtools nixpkgs#dosfstools \
+NIXOS_VERSION="$("${NIX[@]}" eval --no-update-lock-file --raw \
+    .#nixosConfigurations.nixos-m4.config.system.nixos.version)" \
+    || die "could not evaluate the expected NixOS version"
+[[ -n "$NIXOS_VERSION" ]] || die "the expected NixOS version is empty"
+TOOL_OUTPUTS="$("${NIX[@]}" build --no-update-lock-file --inputs-from . \
+    nixpkgs#qemu nixpkgs#mtools nixpkgs#dosfstools \
     --no-link --print-out-paths)" || die "could not provide QEMU, mtools, and dosfstools from the pinned nixpkgs"
 mapfile -t TOOL_OUTPUTS <<<"$TOOL_OUTPUTS"
 for out in "${TOOL_OUTPUTS[@]}"; do
@@ -154,4 +159,8 @@ fi
 wait "$QEMU_PID" 2>/dev/null || true
 QEMU_PID=""
 
-echo "EDK2/GRUB/kernel smoke test passed; the Apple m1n1/U-Boot chain was not tested"
+if ! grep -aqF -- "Welcome to NixOS $NIXOS_VERSION" "$TEST/console.log"; then
+    die "the scratch console does not identify NixOS $NIXOS_VERSION; see $TEST/console.log"
+fi
+
+echo "EDK2/GRUB/NixOS smoke test passed; the Apple m1n1/U-Boot chain was not tested"
