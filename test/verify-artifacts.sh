@@ -12,19 +12,35 @@ require_tools() {
     done
 }
 
-REPO_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+REPO_DIR="$(dirname -- "$SCRIPT_DIR")"
 BUILD="${1:-$REPO_DIR/build}"
 DEEP="${DEEP:-0}"
 ZIP="${ZIP:-}"
+CATALOG="${CATALOG:-}"
+PYTHON_CHECK="$SCRIPT_DIR/verify_artifacts.py"
 [[ "$DEEP" == 0 || "$DEEP" == 1 ]] || fail "DEEP must be 0 or 1 (got $DEEP)"
-require_tools btrfs basename debugfs find grep head nix nix-instantiate python3 sort sha256sum cut mktemp rm
+require_tools btrfs basename cmp debugfs dirname mkdir mktemp nix nix-instantiate python3 rm sha256sum
+[[ -d "$BUILD" ]] || fail "build directory does not exist: $BUILD"
+BUILD="$(cd -- "$BUILD" && pwd -P)" || fail "could not resolve build directory: $BUILD"
+CATALOG="${CATALOG:-$BUILD/os_list-nixos.json}"
+[[ -f "$CATALOG" ]] || fail "catalog does not exist: $CATALOG"
+[[ -f "$PYTHON_CHECK" ]] || fail "artifact checker is missing: $PYTHON_CHECK"
 trap 'printf "ERROR: command failed at line %s (exit %s): %s\n" "$LINENO" "$?" "$BASH_COMMAND" >&2' ERR
 
 if [[ -z "$ZIP" ]]; then
-    ZIP="$(find "$BUILD" -maxdepth 1 -type f -name 'nixos-gravity-j773g-*.zip' -printf '%T@ %p\n' \
-        | sort -nr | head -n1 | cut -d' ' -f2-)" || fail "could not select an installer ZIP in $BUILD"
+    ZIP="$(python3 - "$CATALOG" "$BUILD" <<'PY'
+import json, os, sys
+with open(sys.argv[1], encoding="utf-8") as handle:
+    catalog = json.load(handle)
+package = catalog["os_list"][0]["package"]
+if not package or os.path.basename(package) != package or package in (".", ".."):
+    raise SystemExit(f"invalid package path in catalog: {package!r}")
+print(os.path.join(sys.argv[2], package))
+PY
+)" || fail "could not select the ZIP named by $CATALOG"
 fi
-[[ -n "$ZIP" && -f "$ZIP" ]] || fail "no installer ZIP found in $BUILD"
+[[ -n "$ZIP" && -f "$ZIP" ]] || fail "installer ZIP does not exist: $ZIP"
 TMP="$(mktemp -d)" || fail "could not create a temporary directory"
 trap 'rm -rf -- "$TMP"' EXIT
 mkdir -p "$TMP/root" || fail "could not create the temporary restore directory"
@@ -39,118 +55,111 @@ BOOT_UUID="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["bootUuid"]
 ESP_UUID="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["espUuid"])' <<<"$UUIDS_JSON")" \
     || fail "could not read espUuid"
 
-python3 - "$ZIP" "$BUILD/os_list-nixos.json" "$ROOT_UUID" "$BOOT_UUID" <<'PYEOF'
-import json, os, sys, zipfile
-zip_path, catalog_path, root_uuid, boot_uuid = sys.argv[1:]
-with open(catalog_path) as f:
-    catalog = json.load(f)
-assert len(catalog["os_list"]) == 1
-entry = catalog["os_list"][0]
-assert entry["package"] == os.path.basename(zip_path)
-assert entry["supported_boards"] == ["j773g"]
-assert entry["boot_object"] == "m1n1.bin"
-assert entry["next_object"] == "m1n1/boot.bin"
-parts = {p["name"]: p for p in entry["partitions"]}
-assert list(parts) == ["EFI", "Boot", "Root"]
-assert parts["EFI"]["source"] == "esp"
-assert parts["EFI"]["copy_firmware"] is True
-assert parts["EFI"]["copy_installer_data"] is True
-assert parts["EFI"]["volume_id"] == "0x1f5c5309"
-assert parts["Boot"]["image"] == "boot.img"
-assert parts["Root"]["image"] == "root.img"
-assert parts["Root"]["expand"] is True
-with zipfile.ZipFile(zip_path) as z:
-    assert z.testzip() is None, "ZIP CRC failure"
-    names = set(z.namelist())
-    required = {"boot.img", "root.img", "esp/m1n1/boot.bin", "esp/EFI/BOOT/BOOTAA64.EFI"}
-    assert required <= names, required - names
-    assert "esp.img" not in names
-    assert "gravity.icns" not in names
-    assert not any(n.startswith("esp/EFI/fedora/") for n in names)
-    assert not any(n.startswith("assets/") for n in names)
-    sizes = {i.filename: i.file_size for i in z.infolist()}
-    assert sizes["boot.img"] == int(parts["Boot"]["size"][:-1])
-    assert sizes["root.img"] == int(parts["Root"]["size"][:-1])
-    assert "esp/" + entry["next_object"] in names
-print("ZIP, catalog, member sizes, and required members: OK")
-PYEOF
-
-(cd "$(dirname "$ZIP")" && sha256sum -c "$(basename "$ZIP").sha256")
+python3 "$PYTHON_CHECK" archive --zip "$ZIP" --catalog "$CATALOG" --build "$BUILD" --repo "$REPO_DIR" \
+    || fail "archive/catalog verification failed"
+ZIP_DIR="$(dirname -- "$ZIP")"
+ZIP_BASE="$(basename -- "$ZIP")"
+[[ -f "$ZIP_DIR/$ZIP_BASE.sha256" ]] || fail "ZIP checksum sidecar is missing: $ZIP_DIR/$ZIP_BASE.sha256"
+(cd "$ZIP_DIR" && sha256sum -c "$ZIP_BASE.sha256") || fail "ZIP SHA-256 verification failed"
 
 debugfs -R 'cat /grub/grub.cfg' "$BUILD/boot.img" > "$TMP/grub.cfg" 2>/dev/null \
     || fail "could not read GRUB config from boot.img"
-grep -q 'menuentry ' "$TMP/grub.cfg" || fail "no GRUB menu entry"
-grep -q 'Configuration 1' "$TMP/grub.cfg" || fail "no initial generation entry"
-grep -Eq 'linux .*/kernels/' "$TMP/grub.cfg" || fail "no copied kernel"
-grep -Eq 'initrd .*/kernels/' "$TMP/grub.cfg" || fail "no copied initrd"
-grep -Eq 'root=(UUID=[^ ]+|fstab)' "$TMP/grub.cfg" || fail "no root selector"
-grep -q 'rootwait' "$TMP/grub.cfg" || fail "rootwait missing"
-grep -q 'idle=nop' "$TMP/grub.cfg" || fail "Gravity kernel parameters missing"
-! grep -q '/gravity/Image\|/gravity/initrd' "$TMP/grub.cfg" \
-    || fail "old custom boot paths remain"
+python3 "$PYTHON_CHECK" grub --config "$TMP/grub.cfg" || fail "GRUB verification failed"
+btrfs inspect-internal dump-tree -t 256 "$BUILD/root.img" > "$TMP/root-tree.txt" 2>/dev/null \
+    || fail "could not inspect root.img"
+python3 "$PYTHON_CHECK" root-tree --dump "$TMP/root-tree.txt" || fail "root image verification failed"
 
-python3 - "$BUILD/esp" <<'PYEOF'
-import os, sys
-root = sys.argv[1]
-files = [os.path.relpath(os.path.join(base, name), root)
-         for base, dirs, names in os.walk(root) for name in names]
-lower = {name.lower() for name in files}
-assert "m1n1/boot.bin" in lower
-assert any(name.endswith('.efi') and 'boot' in name for name in lower), files
-print("ESP stage2 and removable GRUB EFI binary: OK")
-PYEOF
-
-# Restore /etc broadly: filtered restores of individual absolute symlinks are
+# Restore /etc broadly. Filtered restores of individual absolute symlinks are
 # unreliable, and reading those links on the host would read host files.
 btrfs restore -i -S -r 256 "$BUILD/root.img" "$TMP/root" \
     --path-regex '^/etc(/.*)?$' >/dev/null 2>&1 \
     || fail "could not restore /etc from root.img"
-[[ -f "$TMP/root/etc/nixos/flake.nix" ]] || fail "installed flake.nix missing"
-[[ -f "$TMP/root/etc/nixos/flake.lock" ]] || fail "installed flake.lock missing"
-grep -q 'gravity-nix/fe26880e3e3e4d69740cb8f2093fa5b45ba62a40' \
-    "$TMP/root/etc/nixos/flake.nix" || fail "gravity-nix input is not pinned"
-grep -q 'audio.enable = false' "$TMP/root/etc/nixos/flake.nix" \
-    || fail "audio is not disabled in the installed flake"
-! grep -q 'firn\|gravity\.nix\|assets/' "$TMP/root/etc/nixos/flake.nix" \
-    || fail "obsolete input or asset reference remains"
-[[ -f "$TMP/root/etc/nixos/image/gnome-initial-setup.nix" ]] \
-    || fail "GNOME first-boot module missing"
-[[ ! -e "$TMP/root/etc/nixos/image/gdm-initial-setup-session-path.patch" ]] \
-    || fail "obsolete GDM patch remains"
-"${NIX[@]}" eval --no-update-lock-file --raw \
-    "$TMP/root/etc/nixos#nixosConfigurations.nixos-m4.config.system.build.toplevel.drvPath" \
-    > "$TMP/installed.drv" || fail "installed flake does not evaluate"
-grep -q 'nixos-system-' "$TMP/installed.drv" || fail "installed flake did not produce a system"
+INSTALLED="$TMP/root/etc/nixos"
+[[ -d "$INSTALLED" && ! -L "$INSTALLED" ]] || fail "installed /etc/nixos is missing or is a symlink"
 
-# Check package identities in the Btrfs root tree without restoring gigabytes.
-btrfs inspect-internal dump-tree -t 256 "$BUILD/root.img" > "$TMP/root-tree.txt" 2>/dev/null \
-    || fail "could not inspect root.img"
-for name in linux-gravity mesa-gravity beatdropd m1n1 gravity-firmware; do
-    grep -q "$name" "$TMP/root-tree.txt" || fail "root image lacks $name"
+# Compare the installed source bytes, then evaluate the restored flake. This
+# checks behavior and freshness without grepping source text for settings.
+for relative in flake.nix flake.lock README.md LICENSE; do
+    [[ -f "$INSTALLED/$relative" && ! -L "$INSTALLED/$relative" ]] \
+        || fail "installed $relative is missing or is a symlink"
+    cmp -s "$REPO_DIR/$relative" "$INSTALLED/$relative" \
+        || fail "installed $relative differs from the repository source"
 done
+for source in "$REPO_DIR"/image/*.nix; do
+    relative="image/${source##*/}"
+    [[ -f "$INSTALLED/$relative" ]] || fail "installed $relative is missing"
+    cmp -s "$source" "$INSTALLED/$relative" \
+        || fail "installed $relative differs from the repository source"
+done
+[[ ! -e "$INSTALLED/image/gdm-initial-setup-session-path.patch" ]] \
+    || fail "obsolete GDM patch remains"
+
+"${NIX[@]}" eval --no-update-lock-file --raw \
+    "$INSTALLED#nixosConfigurations.nixos-m4.config.system.build.toplevel.drvPath" \
+    > "$TMP/installed.drv" || fail "installed flake does not evaluate"
+python3 - "$TMP/installed.drv" <<'PY' || fail "installed flake did not produce a NixOS system"
+import sys
+text = open(sys.argv[1], encoding="utf-8").read().strip()
+if "nixos-system-" not in text:
+    raise SystemExit(f"unexpected derivation: {text!r}")
+PY
+
+"${NIX[@]}" eval --no-update-lock-file --json \
+    "$INSTALLED#nixosConfigurations.nixos-m4.config" \
+    --apply 'cfg: {
+      audio = cfg.hardware.gravity.audio.enable;
+      platform = cfg.hardware.gravity.platform.enable;
+      video = cfg.hardware.gravity.video.enable;
+      graphics = cfg.hardware.gravity.graphics.enable;
+      firmwareLoad = cfg.hardware.gravity.firmware.loadFromEsp;
+      firmwareUpdate = cfg.hardware.gravity.firmware.update.enable;
+      grub = {
+        enable = cfg.boot.loader.grub.enable;
+        copyKernels = cfg.boot.loader.grub.copyKernels;
+        configurationLimit = cfg.boot.loader.grub.configurationLimit;
+        efiInstallAsRemovable = cfg.boot.loader.grub.efiInstallAsRemovable;
+      };
+      kernel = cfg.boot.kernelPackages.kernel.pname;
+      beatdropdPackage = builtins.any (p: (p.pname or "") == "beatdropd") cfg.environment.systemPackages;
+      beatdropdService = builtins.hasAttr "beatdropd" cfg.systemd.services;
+      beatdropdUdev = builtins.any (p: (p.pname or "") == "beatdropd") cfg.services.udev.packages;
+      beatdropdWireplumber = builtins.any (p: (p.pname or "") == "beatdropd") cfg.services.pipewire.wireplumber.configPackages;
+    }' > "$TMP/installed-config.json" || fail "could not evaluate restored image settings"
+python3 - "$TMP/installed-config.json" <<'PY' || fail "restored image settings differ from the requested configuration"
+import json, sys
+actual = json.load(open(sys.argv[1], encoding="utf-8"))
+expected = {
+    "audio": False,
+    "platform": False,
+    "video": False,
+    "graphics": True,
+    "firmwareLoad": True,
+    "firmwareUpdate": False,
+    "grub": {
+        "enable": True,
+        "copyKernels": True,
+        "configurationLimit": 5,
+        "efiInstallAsRemovable": True,
+    },
+    "kernel": "linux-gravity",
+    "beatdropdPackage": True,
+    "beatdropdService": False,
+    "beatdropdUdev": False,
+    "beatdropdWireplumber": False,
+}
+if actual != expected:
+    raise SystemExit(f"expected {expected!r}, got {actual!r}")
+print("Restored flake evaluation and package/service behavior: OK")
+PY
 
 if [[ "$DEEP" == 1 ]]; then
     echo "DEEP=1: restoring /nix for final file checks (about 7 GiB)"
     btrfs restore -i -S -r 256 "$BUILD/root.img" "$TMP/root" \
         --path-regex '^/nix(/.*)?$' >/dev/null 2>&1 \
         || fail "could not restore /nix"
-    fstab=""
-    while IFS= read -r -d '' candidate; do
-        if grep -q "$ROOT_UUID" "$candidate" 2>/dev/null; then
-            fstab="$candidate"
-            break
-        fi
-    done < <(find "$TMP/root/nix/store" -type f -name '*-etc-fstab' -print0)
-    [[ -n "$fstab" ]] || fail "could not find the real generated fstab"
-    grep -q '/boot/efi' "$fstab" || fail "EFI mount missing from target fstab"
-    grep -q "$BOOT_UUID" "$fstab" || fail "Boot UUID missing from target fstab"
-    grep -q "$ESP_UUID" "$fstab" || fail "ESP UUID missing from target fstab"
-    ! grep -q '/run/media' "$fstab" || fail "host-specific mount in target fstab"
-    find "$TMP/root/nix/store" -type f -path '*beatdropd*/bin/beatdropd' -print -quit \
-        | grep -q . || fail "beatdropd binary missing"
-    find "$TMP/root/nix/store" -type f -path '*mesa-gravity*/lib/libGLX_mesa.so*' -print -quit \
-        | grep -q . || fail "Mesa library missing"
-    echo "DEEP root fstab and package binary checks: OK"
+    python3 "$PYTHON_CHECK" deep --store "$TMP/root/nix/store" \
+        --root-uuid "$ROOT_UUID" --boot-uuid "$BOOT_UUID" --esp-uuid "$ESP_UUID" \
+        || fail "deep root filesystem verification failed"
 fi
 
 echo "verify-artifacts.sh: all requested checks passed (DEEP=$DEEP)"
