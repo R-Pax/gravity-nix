@@ -131,12 +131,17 @@ mkfs.fat -F 32 -i "${ESP_VOLUME_ID#0x}" -n EFI "$BUILD_DIR/esp.img"
 install -m 0644 "$M1N1" "$ESP_DIR/m1n1/boot.bin"
 
 IMAGE_NIX="$(python3 - "$CLOSURE_INFO/store-paths" <<'PY'
-import re, sys
+import os, re, sys
 with open(sys.argv[1], encoding="utf-8") as handle:
     paths = [line.strip() for line in handle if re.search(r"-nix-[0-9.]+$", line.strip())]
-if len(paths) != 1:
-    raise SystemExit(f"expected one nix package in the image closure, found {len(paths)}")
-print(paths[0])
+candidates = []
+for path in paths:
+    nix_bin = os.path.join(path, "bin", "nix")
+    if os.path.isfile(nix_bin) and not os.path.islink(nix_bin) and os.access(nix_bin, os.X_OK):
+        candidates.append(path)
+if len(candidates) != 1:
+    raise SystemExit(f"expected one Nix executable provider in the image closure, found {candidates}")
+print(candidates[0])
 PY
 )" || die "could not identify the Nix package in the image closure"
 
