@@ -3,24 +3,41 @@
 # Set DEEP=1 to also restore /nix (about 7 GiB) and inspect the real fstab and
 # package binaries without following host absolute symlinks.
 set -Eeuo pipefail
+
+fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
+require_tools() {
+    local tool
+    for tool in "$@"; do
+        command -v "$tool" >/dev/null 2>&1 || fail "required tool '$tool' is not in PATH"
+    done
+}
+
 REPO_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 BUILD="${1:-$REPO_DIR/build}"
 DEEP="${DEEP:-0}"
 ZIP="${ZIP:-}"
+[[ "$DEEP" == 0 || "$DEEP" == 1 ]] || fail "DEEP must be 0 or 1 (got $DEEP)"
+require_tools btrfs basename debugfs find grep head nix nix-instantiate python3 sort sha256sum cut mktemp rm
+trap 'printf "ERROR: command failed at line %s (exit %s): %s\n" "$LINENO" "$?" "$BASH_COMMAND" >&2' ERR
+
 if [[ -z "$ZIP" ]]; then
     ZIP="$(find "$BUILD" -maxdepth 1 -type f -name 'nixos-gravity-j773g-*.zip' -printf '%T@ %p\n' \
-        | sort -nr | head -n1 | cut -d' ' -f2-)"
+        | sort -nr | head -n1 | cut -d' ' -f2-)" || fail "could not select an installer ZIP in $BUILD"
 fi
-[[ -n "$ZIP" && -f "$ZIP" ]] || { echo "no installer ZIP found in $BUILD" >&2; exit 1; }
-TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
-mkdir -p "$TMP/root"
-fail() { echo "FAIL: $*" >&2; exit 1; }
+[[ -n "$ZIP" && -f "$ZIP" ]] || fail "no installer ZIP found in $BUILD"
+TMP="$(mktemp -d)" || fail "could not create a temporary directory"
+trap 'rm -rf -- "$TMP"' EXIT
+mkdir -p "$TMP/root" || fail "could not create the temporary restore directory"
 
-UUIDS_JSON="$(nix-instantiate --eval --json --strict "$REPO_DIR/image/uuids.nix")"
-ROOT_UUID="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["rootUuid"])' <<<"$UUIDS_JSON")"
-BOOT_UUID="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["bootUuid"])' <<<"$UUIDS_JSON")"
-ESP_UUID="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["espUuid"])' <<<"$UUIDS_JSON")"
+NIX=(nix --extra-experimental-features 'nix-command flakes')
+UUIDS_JSON="$(nix-instantiate --eval --json --strict "$REPO_DIR/image/uuids.nix")" \
+    || fail "could not evaluate image/uuids.nix"
+ROOT_UUID="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["rootUuid"])' <<<"$UUIDS_JSON")" \
+    || fail "could not read rootUuid"
+BOOT_UUID="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["bootUuid"])' <<<"$UUIDS_JSON")" \
+    || fail "could not read bootUuid"
+ESP_UUID="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["espUuid"])' <<<"$UUIDS_JSON")" \
+    || fail "could not read espUuid"
 
 python3 - "$ZIP" "$BUILD/os_list-nixos.json" "$ROOT_UUID" "$BOOT_UUID" <<'PYEOF'
 import json, os, sys, zipfile
@@ -100,7 +117,7 @@ grep -q 'audio.enable = false' "$TMP/root/etc/nixos/flake.nix" \
     || fail "GNOME first-boot module missing"
 [[ ! -e "$TMP/root/etc/nixos/image/gdm-initial-setup-session-path.patch" ]] \
     || fail "obsolete GDM patch remains"
-nix --extra-experimental-features 'nix-command flakes' eval --raw \
+"${NIX[@]}" eval --no-update-lock-file --raw \
     "$TMP/root/etc/nixos#nixosConfigurations.nixos-m4.config.system.build.toplevel.drvPath" \
     > "$TMP/installed.drv" || fail "installed flake does not evaluate"
 grep -q 'nixos-system-' "$TMP/installed.drv" || fail "installed flake did not produce a system"

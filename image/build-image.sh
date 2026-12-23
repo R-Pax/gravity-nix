@@ -12,52 +12,78 @@ ESP_DIR="$BUILD_DIR/esp"
 log() { printf '\033[1;36m==> %s\033[0m\n' "$*" >&2; }
 warn() { printf '\033[1;33mWARNING: %s\033[0m\n' "$*" >&2; }
 die() { printf '\033[1;31mERROR: %s\033[0m\n' "$*" >&2; exit 1; }
+require_tools() {
+    local tool
+    for tool in "$@"; do
+        command -v "$tool" >/dev/null 2>&1 || die "required tool '$tool' is not in PATH"
+    done
+}
 
-for tool in nix nix-instantiate nix-store python3 mkfs.ext4 mkfs.btrfs mkfs.fat cpio gzip truncate debugfs dumpe2fs btrfs timeout tee; do
-    command -v "$tool" >/dev/null 2>&1 || die "$tool is required but not in PATH"
-done
+require_tools btrfs cat cp cpio date debugfs dumpe2fs find grep gzip install ln mkdir \
+    mkfs.btrfs mkfs.ext4 mkfs.fat nix nix-instantiate nix-store python3 rm sha256sum \
+    stat tail tee timeout truncate
 
-AVAILABLE_KIB="$(df -Pk "$REPO_DIR" | awk 'NR == 2 { print $4 }')"
-[[ "$AVAILABLE_KIB" =~ ^[0-9]+$ ]] || die "could not measure free space"
+trap 'printf "ERROR: command failed at line %s (exit %s): %s\n" "$LINENO" "$?" "$BASH_COMMAND" >&2' ERR
+
+AVAILABLE_KIB="$(python3 -c 'import os,sys; s = os.statvfs(sys.argv[1]); print(s.f_bavail * s.f_frsize // 1024)' "$REPO_DIR")" \
+    || die "could not measure free space on $REPO_DIR"
+[[ "$AVAILABLE_KIB" =~ ^[0-9]+$ ]] || die "could not parse the free-space measurement: $AVAILABLE_KIB"
 (( AVAILABLE_KIB / 1024 / 1024 >= 25 )) \
     || die "the build needs about 25 GiB free (found $(( AVAILABLE_KIB / 1024 / 1024 )) GiB)"
 
-# Do not delete a build that is still running. The PID file is written by this
-# script and removed on exit; a stale PID is harmless.
+# Do not delete a build that is still running. A malformed PID file is unsafe
+# to ignore; a stale numeric PID is harmless.
 if [[ -f "$BUILD_DIR/build.pid" ]]; then
-    old_pid="$(cat "$BUILD_DIR/build.pid" 2>/dev/null || true)"
-    if [[ "$old_pid" =~ ^[0-9]+$ ]] && kill -0 "$old_pid" 2>/dev/null; then
+    old_pid="$(cat "$BUILD_DIR/build.pid")" || die "could not read $BUILD_DIR/build.pid"
+    [[ "$old_pid" =~ ^[0-9]+$ ]] || die "invalid PID in $BUILD_DIR/build.pid: $old_pid"
+    if kill -0 "$old_pid" 2>/dev/null; then
         die "another image build is still running (PID $old_pid)"
     fi
 fi
-if [[ -d "$BUILD_DIR" ]]; then
-    chmod -R u+w "$BUILD_DIR" 2>/dev/null || true
-fi
-rm -rf "$BUILD_DIR"
-mkdir -p "$BUILD_DIR/gcroots" "$BUILD_DIR/vm" "$ESP_DIR/m1n1"
-echo $$ > "$BUILD_DIR/build.pid"
-trap 'rm -f "$BUILD_DIR/build.pid"' EXIT
+rm -rf -- "$BUILD_DIR" || die "could not clear the previous build directory: $BUILD_DIR"
+mkdir -p "$BUILD_DIR/gcroots" "$BUILD_DIR/vm" "$ESP_DIR/m1n1" \
+    || die "could not create the build directories"
+printf '%s\n' "$$" > "$BUILD_DIR/build.pid" || die "could not write the build PID file"
+trap 'rm -f -- "$BUILD_DIR/build.pid"' EXIT
 
 NIX_FLAGS=(--extra-experimental-features 'nix-command flakes')
-cd "$REPO_DIR"
+cd "$REPO_DIR" || die "could not enter $REPO_DIR"
 
 build_out() {
-    local attr="$1"
-    log "Building $attr"
-    nix "${NIX_FLAGS[@]}" build --no-link --print-out-paths "$attr^out" | tail -n1
+    local attr="$1" output_name="${2:-out}" output
+    local -a paths=()
+    log "Building $attr^$output_name"
+    if ! output="$(nix "${NIX_FLAGS[@]}" build --no-update-lock-file --no-link --print-out-paths "$attr^$output_name")"; then
+        return 1
+    fi
+    mapfile -t paths <<<"$output"
+    if (( ${#paths[@]} != 1 )) || [[ -z "${paths[0]}" || "${paths[0]}" != /* ]]; then
+        printf 'ERROR: Nix returned an invalid output for %s^%s: %s\n' "$attr" "$output_name" "$output" >&2
+        return 1
+    fi
+    printf '%s\n' "${paths[0]}"
 }
 
-TOPLEVEL="$(build_out .#packages.aarch64-linux.image-toplevel)"
-M1N1="$(build_out .#packages.aarch64-linux.image-m1n1)"
-INSTALL_BOOTLOADER="$(build_out .#packages.aarch64-linux.image-install-bootloader)"
-CLOSURE_INFO="$(build_out .#packages.aarch64-linux.image-closure-info)"
-VM_KERNEL="$(build_out .#packages.aarch64-linux.image-vm-kernel)"
-VM_BUSYBOX="$(build_out .#packages.aarch64-linux.image-vm-busybox)"
-VM_BTRFS_PROGS="$(build_out .#packages.aarch64-linux.image-vm-btrfs-progs)"
-VM_KMOD="$(build_out .#packages.aarch64-linux.image-vm-kmod)"
-VM_QEMU="$(build_out .#packages.aarch64-linux.image-vm-qemu)"
-VM_KERNEL_MODULES="$(nix "${NIX_FLAGS[@]}" build --no-link --print-out-paths \
-    .#packages.aarch64-linux.image-vm-kernel^modules | tail -n1)"
+TOPLEVEL="$(build_out .#packages.aarch64-linux.image-toplevel)" \
+    || die "could not build image-toplevel"
+M1N1="$(build_out .#packages.aarch64-linux.image-m1n1)" \
+    || die "could not build image-m1n1"
+INSTALL_BOOTLOADER="$(build_out .#packages.aarch64-linux.image-install-bootloader)" \
+    || die "could not build image-install-bootloader"
+CLOSURE_INFO="$(build_out .#packages.aarch64-linux.image-closure-info)" \
+    || die "could not build image-closure-info"
+VM_KERNEL="$(build_out .#packages.aarch64-linux.image-vm-kernel)" \
+    || die "could not build image-vm-kernel"
+VM_BUSYBOX="$(build_out .#packages.aarch64-linux.image-vm-busybox)" \
+    || die "could not build image-vm-busybox"
+VM_BTRFS_PROGS="$(build_out .#packages.aarch64-linux.image-vm-btrfs-progs)" \
+    || die "could not build image-vm-btrfs-progs"
+VM_KMOD="$(build_out .#packages.aarch64-linux.image-vm-kmod)" \
+    || die "could not build image-vm-kmod"
+VM_QEMU="$(build_out .#packages.aarch64-linux.image-vm-qemu)" \
+    || die "could not build image-vm-qemu"
+VM_KERNEL_MODULES="$(build_out .#packages.aarch64-linux.image-vm-kernel modules)" \
+    || die "could not build image-vm-kernel modules"
 
 for path in "$TOPLEVEL" "$M1N1" "$INSTALL_BOOTLOADER" "$CLOSURE_INFO" \
     "$VM_KERNEL" "$VM_KERNEL_MODULES" "$VM_BUSYBOX" "$VM_BTRFS_PROGS" "$VM_KMOD" "$VM_QEMU"; do
@@ -66,7 +92,7 @@ done
 
 for path in "$TOPLEVEL" "$CLOSURE_INFO" "$M1N1" "$INSTALL_BOOTLOADER"; do
     nix-store --add-root "$BUILD_DIR/gcroots/${path##*/}" --indirect -r "$path" >/dev/null \
-        || warn "could not add a GC root for $path"
+        || die "could not protect $path with a GC root"
 done
 
 UUIDS_JSON="$(nix-instantiate --eval --json --strict "$SCRIPT_DIR/uuids.nix")" \
@@ -273,9 +299,12 @@ timeout "$VM_TIMEOUT" "$VM_QEMU/bin/qemu-system-aarch64" \
     -virtfs local,path="$REPO_DIR",mount_tag=repo,security_model=none,readonly=on,id=reposhare \
     -virtfs local,path="$ESP_DIR",mount_tag=espout,security_model=none,id=espout \
     -no-reboot -nographic < /dev/null 2>&1 | tee "$BUILD_DIR/vm.log"
-QEMU_EXIT="${PIPESTATUS[0]}"
+PIPE_STATUS=("${PIPESTATUS[@]}")
 set -e
-[[ "$QEMU_EXIT" == "0" ]] || die "the formatter VM failed (exit $QEMU_EXIT; see build/vm.log)"
+[[ "${PIPE_STATUS[0]}" == "0" ]] \
+    || die "the formatter VM failed (exit ${PIPE_STATUS[0]}; see build/vm.log)"
+[[ "${PIPE_STATUS[1]}" == "0" ]] \
+    || die "could not write the formatter VM log (tee exit ${PIPE_STATUS[1]})"
 for marker in "modules loaded" "subvolumes created" "registration ok" \
     "activation ok" "bootloader-installed" "esp-staged" "final-success"; do
     grep -q "VMSTEP: $marker" "$BUILD_DIR/vm.log" \
