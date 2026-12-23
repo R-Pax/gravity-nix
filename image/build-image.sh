@@ -21,7 +21,7 @@ require_tools() {
 
 require_tools btrfs cat cp cpio date debugfs dumpe2fs find grep gzip install ln mkdir \
     mkfs.btrfs mkfs.ext4 mkfs.fat nix nix-instantiate nix-store python3 rm sha256sum \
-    stat tail tee timeout truncate
+    stat tee timeout truncate
 
 trap 'printf "ERROR: command failed at line %s (exit %s): %s\n" "$LINENO" "$?" "$BASH_COMMAND" >&2' ERR
 
@@ -124,8 +124,15 @@ mkfs.fat -F 32 -i "${ESP_VOLUME_ID#0x}" -n EFI "$BUILD_DIR/esp.img"
 # GRUB install hook will write the same file into the temporary EFI filesystem.
 install -m 0644 "$M1N1" "$ESP_DIR/m1n1/boot.bin"
 
-IMAGE_NIX="$(grep -E -- '-nix-[0-9.]+$' "$CLOSURE_INFO/store-paths" | head -n1)"
-[[ -n "$IMAGE_NIX" ]] || die "could not find nix in the image closure"
+IMAGE_NIX="$(python3 - "$CLOSURE_INFO/store-paths" <<'PY'
+import re, sys
+with open(sys.argv[1], encoding="utf-8") as handle:
+    paths = [line.strip() for line in handle if re.search(r"-nix-[0-9.]+$", line.strip())]
+if len(paths) != 1:
+    raise SystemExit(f"expected one nix package in the image closure, found {len(paths)}")
+print(paths[0])
+PY
+)" || die "could not identify the Nix package in the image closure"
 
 # This init runs only in the throwaway formatter VM. It never boots the Mac or
 # touches its ESP. The final marker is printed only after every mount is
@@ -414,7 +421,6 @@ with zipfile.ZipFile(os.path.join(build_dir, zip_name), "w", zipfile.ZIP_DEFLATE
 print("ZIP written:", zip_name)
 PYEOF
 
-cp "$BUILD_DIR/os_list-nixos.json" "$REPO_DIR/installer/os_list-nixos.json"
 mkdir -p "$REPO_DIR/os"
 ln -f "$BUILD_DIR/$ZIP_NAME" "$REPO_DIR/os/$ZIP_NAME"
 (cd "$BUILD_DIR" && sha256sum "$ZIP_NAME") > "$BUILD_DIR/$ZIP_NAME.sha256"

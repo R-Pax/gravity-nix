@@ -3,3 +3,5 @@ result-*
 assets
 build
 os
+__pycache__/
+*.py[cod]

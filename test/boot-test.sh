@@ -58,8 +58,8 @@ QEMU_PREFIX="$(cd -- "$(dirname -- "$QEMU_BIN")/.." && pwd -P)" || die "could no
 EDK2="$QEMU_PREFIX/share/qemu/edk2-aarch64-code.fd"
 [[ -f "$EDK2" ]] || die "EDK2 firmware not found at $EDK2"
 
-ESP_VOL_ID="$("${NIX[@]}" eval --no-update-lock-file --raw --impure --expr "let uuids = import $REPO_DIR/image/uuids.nix; in uuids.espVolumeId" \
-    | python3 -c 'import sys; print(sys.stdin.read().strip().removeprefix("0x"))')" \
+ESP_VOL_ID="$(nix-instantiate --eval --json --strict "$REPO_DIR/image/uuids.nix" \
+    | python3 -c 'import json,sys; print(json.load(sys.stdin)["espVolumeId"].removeprefix("0x"))')" \
     || die "could not read the ESP volume ID"
 [[ "$ESP_VOL_ID" =~ ^[0-9A-Fa-f]{1,8}$ ]] || die "invalid ESP volume ID: $ESP_VOL_ID"
 
