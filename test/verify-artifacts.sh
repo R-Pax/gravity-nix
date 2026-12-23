@@ -56,8 +56,11 @@ BOOT_UUID="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["bootUuid"]
     || fail "could not read bootUuid"
 ESP_UUID="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["espUuid"])' <<<"$UUIDS_JSON")" \
     || fail "could not read espUuid"
+ESP_VOLUME_ID="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["espVolumeId"])' <<<"$UUIDS_JSON")" \
+    || fail "could not read espVolumeId"
 
 python3 "$PYTHON_CHECK" archive --zip "$ZIP" --catalog "$CATALOG" --build "$BUILD" --repo "$REPO_DIR" \
+    --esp-volume-id "$ESP_VOLUME_ID" \
     || fail "archive/catalog verification failed"
 ZIP_DIR="$(dirname -- "$ZIP")"
 ZIP_BASE="$(basename -- "$ZIP")"
@@ -66,7 +69,6 @@ ZIP_BASE="$(basename -- "$ZIP")"
 
 debugfs -R 'cat /grub/grub.cfg' "$BUILD/boot.img" > "$TMP/grub.cfg" 2>/dev/null \
     || fail "could not read GRUB config from boot.img"
-python3 "$PYTHON_CHECK" grub --config "$TMP/grub.cfg" || fail "GRUB verification failed"
 btrfs inspect-internal dump-tree -t 256 "$BUILD/root.img" > "$TMP/root-tree.txt" 2>/dev/null \
     || fail "could not inspect root.img"
 python3 "$PYTHON_CHECK" root-tree --dump "$TMP/root-tree.txt" || fail "root image verification failed"
@@ -89,11 +91,13 @@ for relative in flake.nix flake.lock README.md LICENSE; do
 done
 for source in "$REPO_DIR"/image/*.nix; do
     relative="image/${source##*/}"
-    [[ -f "$INSTALLED/$relative" ]] || fail "installed $relative is missing"
+    [[ -f "$INSTALLED/$relative" && ! -L "$INSTALLED/$relative" ]] \
+        || fail "installed $relative is missing or is a symlink"
     cmp -s "$source" "$INSTALLED/$relative" \
         || fail "installed $relative differs from the repository source"
 done
-[[ ! -e "$INSTALLED/image/gdm-initial-setup-session-path.patch" ]] \
+[[ ! -e "$INSTALLED/image/gdm-initial-setup-session-path.patch" \
+    && ! -L "$INSTALLED/image/gdm-initial-setup-session-path.patch" ]] \
     || fail "obsolete GDM patch remains"
 
 "${NIX[@]}" eval --no-update-lock-file --raw \
@@ -154,12 +158,24 @@ if actual != expected:
 print("Restored flake evaluation and package/service behavior: OK")
 PY
 
+"${NIX[@]}" eval --no-update-lock-file --json \
+    "$INSTALLED#nixosConfigurations.nixos-m4.config" \
+    --apply 'cfg: {
+      toplevel = cfg.system.build.toplevel.outPath;
+      kernel = cfg.boot.kernelPackages.kernel.outPath;
+      initrd = cfg.system.build.initialRamdisk.outPath;
+    }' > "$TMP/boot-paths.json" || fail "could not evaluate GRUB payload paths"
+python3 "$PYTHON_CHECK" grub --config "$TMP/grub.cfg" --boot-image "$BUILD/boot.img" \
+    --paths "$TMP/boot-paths.json" --root-uuid "$ROOT_UUID" --boot-uuid "$BOOT_UUID" \
+    || fail "GRUB verification failed"
+
 if [[ "$DEEP" == 1 ]]; then
     echo "DEEP=1: restoring /nix for final file checks (about 7 GiB)"
     btrfs restore -i -S -r 256 "$BUILD/root.img" "$TMP/root" \
         --path-regex '^/nix(/.*)?$' >/dev/null 2>&1 \
         || fail "could not restore /nix"
     python3 "$PYTHON_CHECK" deep --store "$TMP/root/nix/store" \
+        --root "$TMP/root" --fstab "$TMP/root/etc/fstab" \
         --root-uuid "$ROOT_UUID" --boot-uuid "$BOOT_UUID" --esp-uuid "$ESP_UUID" \
         || fail "deep root filesystem verification failed"
 fi

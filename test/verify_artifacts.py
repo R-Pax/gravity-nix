@@ -2,11 +2,13 @@
 """Behavioral checks for Gravity installer artifacts and restored images."""
 
 import argparse
+from collections import deque
 import hashlib
 import json
 import os
 import re
 import stat
+import subprocess
 import sys
 import zipfile
 import zlib
@@ -14,6 +16,13 @@ import zlib
 
 class CheckError(Exception):
     pass
+
+
+EXPECTED_PARTITION_SIZES = {
+    "EFI": 524288000,
+    "Boot": 1073741824,
+    "Root": 13515096064,
+}
 
 
 def require(condition, message):
@@ -48,7 +57,8 @@ def partition_size(partition):
         size = int(value[:-1])
     except ValueError as error:
         raise CheckError(f"invalid partition size: {value!r}") from error
-    require(size > 0 and size % 4096 == 0, f"partition size is not positive and 4 KiB-aligned: {value}")
+    require(size > 0 and size % (1024 * 1024) == 0,
+            f"partition size is not positive and 1 MiB-aligned: {value}")
     return size
 
 
@@ -123,7 +133,7 @@ def check_esp_archive(archive, build):
     require("m1n1/boot.bin" in local, "m1n1 stage2 payload is missing")
 
 
-def check_archive(zip_path, catalog_path, build, repo):
+def check_archive(zip_path, catalog_path, build, repo, esp_volume_id):
     catalog = load_json(catalog_path)
     require(isinstance(catalog, dict), "catalog top level must be an object")
     require(isinstance(catalog.get("os_list"), list) and len(catalog["os_list"]) == 1,
@@ -152,11 +162,14 @@ def check_archive(zip_path, catalog_path, build, repo):
     require(efi.get("source") == "esp", "EFI source must be the esp directory")
     require(efi.get("copy_firmware") is True and efi.get("copy_installer_data") is True,
             "EFI firmware/installer copying must remain enabled")
-    require(efi.get("volume_id") == "0x1f5c5309", "unexpected fixed ESP volume ID")
+    require(efi.get("volume_id") == esp_volume_id, "ESP volume ID differs from image/uuids.nix")
     require(boot.get("type") == "Linux" and boot.get("image") == "boot.img", "invalid Boot partition")
     require(root.get("type") == "Linux" and root.get("image") == "root.img", "invalid Root partition")
     require(root.get("expand") is True, "Root must remain expandable")
     require(sum(p.get("expand") is True for p in partitions) <= 1, "more than one partition is expandable")
+    for name, partition in (("EFI", efi), ("Boot", boot), ("Root", root)):
+        require(partition_size(partition) == EXPECTED_PARTITION_SIZES[name],
+                f"unexpected {name} partition geometry: {partition.get('size')}")
     check_stage1(repo, entry["boot_object"])
 
     try:
@@ -198,27 +211,82 @@ def check_archive(zip_path, catalog_path, build, repo):
     print("ZIP, catalog, stage1, ESP, and member checks: OK")
 
 
-def check_grub(path):
+def file_sha256(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(4 * 1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def debugfs_cat(image, member):
+    result = subprocess.run(
+        ["debugfs", "-R", f"cat {member}", image],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=False,
+    )
+    require(result.returncode == 0,
+            f"debugfs could not read {member}: {result.stderr.decode(errors='replace').strip()}")
+    require(bool(result.stdout), f"debugfs returned an empty payload for {member}")
+    return result.stdout
+
+
+def check_grub(path, boot_image, paths_path, root_uuid, boot_uuid):
     try:
         with open(path, encoding="utf-8") as handle:
             text = handle.read()
     except OSError as error:
         raise CheckError(f"could not read GRUB config {path}: {error}") from error
+    paths = load_json(paths_path)
+    require(isinstance(paths, dict), "GRUB paths must be a JSON object")
+    for key in ("toplevel", "kernel", "initrd"):
+        require(isinstance(paths.get(key), str) and paths[key].startswith("/nix/store/"),
+                f"invalid evaluated {key} path: {paths.get(key)!r}")
     active = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
     require(re.search(r"(?m)^\s*menuentry\s+", active) is not None, "GRUB has no menu entry")
     require("Configuration 1" in active, "GRUB has no initial generation entry")
-    require(re.search(r"(?m)^\s*linux\s+\S*/kernels/\S+", active) is not None,
-            "GRUB has no copied kernel")
-    require(re.search(r"(?m)^\s*initrd\s+\S*/kernels/\S+", active) is not None,
-            "GRUB has no copied initrd")
-    require(re.search(r"(?:^|\s)root=(?:UUID=\S+|fstab)(?=\s|$)", active) is not None,
-            "GRUB has no usable root selector")
+
+    search_uuids = re.findall(r"(?m)^\s*search\s+.*?--fs-uuid\s+(\S+)", active)
+    require(bool(search_uuids) and set(search_uuids) == {boot_uuid},
+            f"GRUB does not consistently select Boot UUID {boot_uuid}: {search_uuids}")
+    root_selectors = re.findall(r"(?:^|\s)root=(UUID=[^\s]+|fstab)(?=\s|$)", active)
+    require(bool(root_selectors), "GRUB has no usable root selector")
+    for selector in root_selectors:
+        if selector.startswith("UUID="):
+            require(selector == "UUID=" + root_uuid,
+                    f"GRUB selects the wrong root UUID: {selector}")
+        # root=fstab is validated against the actual restored fstab by DEEP=1.
+
+    linux_lines = re.findall(r"(?m)^\s*linux\s+([^\n]+)", active)
+    initrd_lines = re.findall(r"(?m)^\s*initrd\s+([^\n]+)", active)
+    require(bool(linux_lines) and bool(initrd_lines), "GRUB has no copied kernel/initrd")
+    expected_kernel = os.path.basename(paths["kernel"]) + "-Image"
+    expected_initrd = os.path.basename(paths["initrd"]) + "-initrd"
+    for line in linux_lines:
+        match = re.search(r"\(\$drive1\)/+kernels/([^\s]+)", line)
+        require(match is not None and match.group(1) == expected_kernel,
+                f"GRUB kernel does not match the evaluated kernel: {line}")
+        require(re.search(r"(?:^|\s)init=" + re.escape(paths["toplevel"]) + r"/init(?=\s|$)", line) is not None,
+                f"GRUB init does not match the evaluated toplevel: {line}")
+    for line in initrd_lines:
+        match = re.search(r"\(\$drive1\)/+kernels/([^\s]+)", line)
+        require(match is not None and match.group(1) == expected_initrd,
+                f"GRUB initrd does not match the evaluated initrd: {line}")
+
     require(re.search(r"(?:^|\s)rootwait(?=\s|$)", active) is not None, "GRUB is missing rootwait")
     require(re.search(r"(?:^|\s)idle=nop(?=\s|$)", active) is not None,
             "GRUB is missing Gravity kernel parameters")
     require("/gravity/Image" not in active and "/gravity/initrd" not in active,
             "old custom boot paths remain")
-    print("GRUB built-output checks: OK")
+
+    kernel_payload = debugfs_cat(boot_image, "/kernels/" + expected_kernel)
+    require(hashlib.sha256(kernel_payload).hexdigest() == file_sha256(paths["kernel"] + "/Image"),
+            "Boot image kernel differs from the evaluated kernel payload")
+    initrd_payload = debugfs_cat(boot_image, "/kernels/" + expected_initrd)
+    require(hashlib.sha256(initrd_payload).hexdigest() == file_sha256(paths["initrd"] + "/initrd"),
+            "Boot image initrd differs from the evaluated initrd payload")
+    print("GRUB UUID, generation, and payload checks: OK")
 
 
 def check_root_tree(path):
@@ -257,12 +325,14 @@ def check_package_file(files, store, fragment, predicate, description, executabl
     path = sorted(matches)[0]
     try:
         size = os.path.getsize(path)
-        mode = os.lstat(path).st_mode
+        with open(path, "rb") as handle:
+            prefix = handle.read(4)
     except OSError as error:
         raise CheckError(f"could not inspect restored {description} {path}: {error}") from error
     require(size > 0, f"restored {description} is empty: {path}")
     if executable:
-        require(mode & 0o111, f"restored {description} is not executable: {path}")
+        require(prefix == b"\x7fELF" or prefix.startswith(b"#!"),
+                f"restored {description} is neither an ELF binary nor a script: {path}")
 
 
 def parse_fstab(text):
@@ -304,8 +374,43 @@ def fstab_matches(text, root_uuid, boot_uuid, esp_uuid):
     return True
 
 
-def check_deep(store, root_uuid, boot_uuid, esp_uuid):
-    require(os.path.isdir(store), f"restored /nix/store is missing: {store}")
+def resolve_restored_path(root, path):
+    """Resolve a path without ever following a link into the host root."""
+    root = os.path.abspath(root)
+    path = os.path.abspath(path)
+    require(os.path.commonpath([root, path]) == root, f"path is outside restored root: {path}")
+    pending = deque(os.path.relpath(path, root).split(os.sep))
+    current = root
+    links = 0
+    while pending:
+        part = pending.popleft()
+        if part in ("", "."):
+            continue
+        if part == "..":
+            current = os.path.dirname(current)
+        else:
+            current = os.path.join(current, part)
+        current = os.path.normpath(current)
+        require(os.path.commonpath([root, current]) == root,
+                f"restored path escapes its root: {current}")
+        if os.path.islink(current):
+            links += 1
+            require(links <= 40, f"too many symlinks while resolving {path}")
+            target = os.readlink(current)
+            if os.path.isabs(target):
+                current = root
+                pending = deque(target.strip("/").split("/")) + pending
+            else:
+                current = os.path.dirname(current)
+                pending = deque(target.split("/")) + pending
+    return current
+
+
+def check_deep(store, root, fstab_path, root_uuid, boot_uuid, esp_uuid):
+    require(os.path.isdir(root) and not os.path.islink(root),
+            f"restored root is missing or is a symlink: {root}")
+    require(os.path.isdir(store) and not os.path.islink(store),
+            f"restored /nix/store is missing or is a symlink: {store}")
     files = regular_files(store)
     check_package_file(files, store, "linux-gravity-", lambda rel, first: rel.endswith("/Image"),
                        "Gravity kernel Image")
@@ -326,21 +431,16 @@ def check_deep(store, root_uuid, boot_uuid, esp_uuid):
         "Gravity Mesa GLX library",
     )
 
-    candidates = []
-    for path in files:
-        if not os.path.basename(path).endswith("-etc-fstab"):
-            continue
-        try:
-            with open(path, encoding="utf-8") as handle:
-                text = handle.read()
-        except (OSError, UnicodeError) as error:
-            raise CheckError(f"could not read restored fstab {path}: {error}") from error
-        if root_uuid in text:
-            candidates.append((path, text))
-    require(bool(candidates), "could not find a generated fstab for the target root UUID")
-    valid = [(path, text) for path, text in candidates if fstab_matches(text, root_uuid, boot_uuid, esp_uuid)]
-    require(len(valid) == 1, f"expected one valid target fstab, found {len(valid)}")
-    print("DEEP root fstab and package binary checks: OK")
+    require(os.path.lexists(fstab_path), f"actual restored /etc/fstab is missing: {fstab_path}")
+    resolved_fstab = resolve_restored_path(root, fstab_path)
+    try:
+        with open(resolved_fstab, encoding="utf-8") as handle:
+            fstab_text = handle.read()
+    except (OSError, UnicodeError) as error:
+        raise CheckError(f"could not read actual restored fstab {resolved_fstab}: {error}") from error
+    require(fstab_matches(fstab_text, root_uuid, boot_uuid, esp_uuid),
+            f"actual restored /etc/fstab is invalid: {resolved_fstab}")
+    print("DEEP actual-fstab and package binary checks: OK")
 
 
 def main():
@@ -352,15 +452,22 @@ def main():
     archive_parser.add_argument("--catalog", required=True)
     archive_parser.add_argument("--build", required=True)
     archive_parser.add_argument("--repo", required=True)
+    archive_parser.add_argument("--esp-volume-id", required=True)
 
     grub_parser = subparsers.add_parser("grub")
     grub_parser.add_argument("--config", required=True)
+    grub_parser.add_argument("--boot-image", required=True)
+    grub_parser.add_argument("--paths", required=True)
+    grub_parser.add_argument("--root-uuid", required=True)
+    grub_parser.add_argument("--boot-uuid", required=True)
 
     tree_parser = subparsers.add_parser("root-tree")
     tree_parser.add_argument("--dump", required=True)
 
     deep_parser = subparsers.add_parser("deep")
     deep_parser.add_argument("--store", required=True)
+    deep_parser.add_argument("--root", required=True)
+    deep_parser.add_argument("--fstab", required=True)
     deep_parser.add_argument("--root-uuid", required=True)
     deep_parser.add_argument("--boot-uuid", required=True)
     deep_parser.add_argument("--esp-uuid", required=True)
@@ -368,13 +475,13 @@ def main():
     args = parser.parse_args()
     try:
         if args.command == "archive":
-            check_archive(args.zip, args.catalog, args.build, args.repo)
+            check_archive(args.zip, args.catalog, args.build, args.repo, args.esp_volume_id)
         elif args.command == "grub":
-            check_grub(args.config)
+            check_grub(args.config, args.boot_image, args.paths, args.root_uuid, args.boot_uuid)
         elif args.command == "root-tree":
             check_root_tree(args.dump)
         elif args.command == "deep":
-            check_deep(args.store, args.root_uuid, args.boot_uuid, args.esp_uuid)
+            check_deep(args.store, args.root, args.fstab, args.root_uuid, args.boot_uuid, args.esp_uuid)
     except CheckError as error:
         print(f"FAIL: {error}", file=sys.stderr)
         return 1
