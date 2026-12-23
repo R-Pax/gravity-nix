@@ -1,11 +1,11 @@
 {
   "os_list": [
     {
-      "name": "NixOS Gravity j773g (20261223T123549Z)",
+      "name": "NixOS Gravity j773g (20261223T130034Z)",
       "default_os_name": "NixOS",
       "boot_object": "m1n1.bin",
       "next_object": "m1n1/boot.bin",
-      "package": "nixos-gravity-j773g-20261223T123549Z.zip",
+      "package": "nixos-gravity-j773g-20261223T130034Z.zip",
       "supported_fw": [
         "26.6.2"
       ],
