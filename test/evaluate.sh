@@ -2,9 +2,6 @@
 # Evaluate the exact flake configuration used by the image builder.
 set -Eeuo pipefail
 
-REPO_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
-cd "$REPO_DIR" || { echo "ERROR: could not enter $REPO_DIR" >&2; exit 1; }
-
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 require_tools() {
     local tool
@@ -12,7 +9,11 @@ require_tools() {
         command -v "$tool" >/dev/null 2>&1 || die "required tool '$tool' is not in PATH"
     done
 }
-require_tools nix
+require_tools dirname nix
+
+REPO_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)" \
+    || die "could not resolve the repository directory"
+cd "$REPO_DIR" || die "could not enter $REPO_DIR"
 trap 'printf "ERROR: command failed at line %s (exit %s): %s\n" "$LINENO" "$?" "$BASH_COMMAND" >&2' ERR
 
 NIX=(nix --extra-experimental-features 'nix-command flakes')
