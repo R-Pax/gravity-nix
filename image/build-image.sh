@@ -172,7 +172,7 @@ echo "VMSTEP: copied \$count store paths"
 # intentionally not replaced by copied source trees.
 cp /mnt/repo/flake.nix /mnt/repo/flake.lock /mnt/target/nixos/etc/nixos/
 cp /mnt/repo/LICENSE /mnt/repo/README.md /mnt/target/nixos/etc/nixos/
-for file in default-config.nix gnome-initial-setup.nix uuids.nix; do
+for file in default-config.nix desktop.nix platform.nix gnome-initial-setup.nix uuids.nix; do
     cp "/mnt/repo/image/\$file" /mnt/target/nixos/etc/nixos/image/
 done
 chown -R 0:0 /mnt/target/nixos/etc

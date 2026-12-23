@@ -1,24 +1,36 @@
-# GNOME Initial Setup on the pinned NixOS 26.05 modules. The upstream module
-# Keeps GNOME first-boot account creation without shipping a fixed account.
+# GNOME Initial Setup on the pinned nixpkgs modules. The compatibility module
+# keeps GNOME first-boot account creation without shipping a fixed account.
 # The locked GDM already includes the session-path fix; the remaining changes
 # retain the account, password, vendor configuration, and PAM wiring needed by
 # this image.
-{ config, lib, pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 
 let
   # NixOS owns the software page and manages locale and timezone according to
   # its own settings. Keep Account and Password visible so AccountsService can
   # create the chosen user and home during first boot.
-  skippedPages =
-    [ "software" ]
-    ++ lib.optional (!config.i18n.imperativeLocale) "language"
-    ++ lib.optional (config.time.timeZone != null) "timezone";
+  skippedPages = [
+    "software"
+  ]
+  ++ lib.optional (!config.i18n.imperativeLocale) "language"
+  ++ lib.optional (config.time.timeZone != null) "timezone";
   vendorConf = ''
     [pages]
     skip=${lib.concatStringsSep ";" skippedPages}
   '';
 
-  defaultUserGroups = [ "wheel" "networkmanager" "video" "audio" "input" ];
+  defaultUserGroups = [
+    "wheel"
+    "networkmanager"
+    "video"
+    "audio"
+    "input"
+  ];
 
   # GNOME creates the first account as an administrator. AccountsService
   # supplies the admin group itself, so add the remaining desktop groups to
@@ -36,6 +48,8 @@ let
     "ingroup"
     "gdm:gnome-initial-setup"
   ];
+
+  gnomeInitialSetup = pkgs.gnome-initial-setup;
 in
 {
   nixpkgs.overlays = [
@@ -53,9 +67,7 @@ in
         # Use the administrator-provided vendor.conf rather than nixpkgs'
         # account-skipping file, and use the separate session control binary.
         mesonFlags =
-          prev.lib.filter
-            (flag: !prev.lib.hasPrefix "-Dvendor-conf-file=" flag)
-            (old.mesonFlags or [ ])
+          prev.lib.filter (flag: !prev.lib.hasPrefix "-Dvendor-conf-file=" flag) (old.mesonFlags or [ ])
           ++ [ "--sysconfdir=/etc" ];
         postPatch = (old.postPatch or "") + ''
           substituteInPlace data/gnome-initial-setup.service.in \
@@ -65,29 +77,39 @@ in
     })
   ];
 
-  # The pinned module creates the GDM stamp and a non-template target that
-  # prevents the upstream session template from starting. Disable it and
-  # recreate only the required wiring below.
-  services.gnome.gnome-initial-setup.enable = false;
+  services = {
+    # The pinned module creates the GDM stamp and a non-template target that
+    # prevents the upstream session template from starting. Disable it and
+    # recreate only the required wiring below.
+    gnome.gnome-initial-setup.enable = false;
+    displayManager.gdm.extraPackages = [
+      gnomeInitialSetup
+    ];
+  };
 
-  services.displayManager.gdm.extraPackages = [
-    pkgs.gnome-initial-setup
-  ];
+  environment = {
+    systemPackages = [
+      gnomeInitialSetup
+    ];
+    etc."gnome-initial-setup/vendor.conf".text = vendorConf;
+  };
 
-  environment.systemPackages = [
-    pkgs.gnome-initial-setup
-  ];
-  systemd.packages = [
-    pkgs.gnome-initial-setup
-  ];
-  systemd.user.targets."gnome-session".wants = [
-    "gnome-initial-setup-first-login.service"
-  ];
-  systemd.user.targets."graphical-session-pre".wants = [
-    "gnome-initial-setup-copy-worker.service"
-  ];
+  systemd = {
+    packages = [
+      gnomeInitialSetup
+    ];
+    user.targets = {
+      "gnome-session".wants = [
+        "gnome-initial-setup-first-login.service"
+      ];
+      "graphical-session-pre".wants = [
+        "gnome-initial-setup-copy-worker.service"
+      ];
+    };
+  };
+
   programs.dconf.profiles.gnome-initial-setup.databases = [
-    "${pkgs.gnome-initial-setup}/share/gnome-initial-setup/initial-setup-dconf-defaults"
+    "${gnomeInitialSetup}/share/gnome-initial-setup/initial-setup-dconf-defaults"
   ];
 
   users = {
@@ -102,14 +124,13 @@ in
     };
   };
 
-  environment.etc."gnome-initial-setup/vendor.conf".text = vendorConf;
-
   # The initial-setup session runs as its dedicated user, not as gdm. Override
   # only the three existing rule arguments instead of replacing the PAM stack.
   security.pam.services.gdm-launch-environment.rules =
-    lib.mkIf config.services.displayManager.gdm.enable {
-      auth.gdm-user.args = initialSetupPamArgs;
-      account.gdm-user.args = initialSetupPamArgs;
-      session.gdm-user.args = initialSetupPamArgs;
-    };
+    lib.mkIf config.services.displayManager.gdm.enable
+      {
+        auth.gdm-user.args = initialSetupPamArgs;
+        account.gdm-user.args = initialSetupPamArgs;
+        session.gdm-user.args = initialSetupPamArgs;
+      };
 }

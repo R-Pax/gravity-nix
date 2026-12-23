@@ -16,13 +16,20 @@
     };
   };
 
-  outputs = inputs@{ self, nixpkgs, gravity-nix, ... }:
+  outputs =
+    {
+      self,
+      nixpkgs,
+      gravity-nix,
+      ...
+    }:
     let
       system = "aarch64-linux";
       nixosConfig = nixpkgs.lib.nixosSystem {
         inherit system;
         modules = [
           self.nixosModules.default
+          ./image/platform.nix
           ./image/default-config.nix
         ];
       };
@@ -32,26 +39,12 @@
     {
       nixosConfigurations.nixos-m4 = nixosConfig;
 
-      nixosModules.default = { config, ... }: {
+      # Keep the upstream platform module separate from image-specific
+      # platform, desktop, and boot choices. The ESP firmware loader uses the
+      # systemd initrd units provided by gravity-nix; newer nixpkgs makes
+      # systemd initrd mandatory and removes boot.initrd.systemd.enable.
+      nixosModules.default = {
         imports = [ gravity-nix.nixosModules.default ];
-
-        hardware.gravity = {
-          enable = true;
-          audio.enable = false;
-          platform.enable = false;
-          video.enable = false;
-          graphics.enable = true;
-          firmware.loadFromEsp = true;
-          firmware.update.enable = false;
-        };
-
-        # The ESP firmware loader uses the systemd initrd units provided by
-        # gravity-nix. Newer nixpkgs makes systemd initrd mandatory and removes
-        # boot.initrd.systemd.enable, so do not set that obsolete option.
-
-        # Keep beatdropd available for a later qualified audio configuration,
-        # but do not enable its services, udev rules, or WirePlumber policy.
-        environment.systemPackages = [ config.hardware.gravity.packages.beatdropd ];
       };
 
       # These outputs let image/build-image.sh consume this exact evaluated
