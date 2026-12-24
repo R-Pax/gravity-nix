@@ -2,9 +2,9 @@
 # Evaluates the platform and image modules outside the flake: the flake only
 # sees git-tracked files and the kernel assets are deliberately gitignored, so
 # the evaluation runs against the nixpkgs and Firn revisions pinned in
-# flake.lock.
+# flake.lock and a temporary view carrying the external reference assets.
 #
-# Usage: bash test/evaluate.sh
+# Usage: GRAVITY_IMAGE_INPUTS=/path/to/reference-inputs bash test/evaluate.sh
 set -Eeuo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -12,6 +12,22 @@ REPO_DIR="$(dirname -- "$SCRIPT_DIR")"
 
 log() { printf '\033[1;36m==> %s\033[0m\n' "$*"; }
 die() { printf '\033[1;31mERROR: %s\033[0m\n' "$*" >&2; exit 1; }
+
+INPUT_DIR="${GRAVITY_IMAGE_INPUTS:-}"
+[[ -n "$INPUT_DIR" ]] || die "set GRAVITY_IMAGE_INPUTS to the external reference-input directory"
+INPUT_DIR="$(cd -- "$INPUT_DIR" && pwd -P)" || die "could not resolve GRAVITY_IMAGE_INPUTS"
+[[ -d "$INPUT_DIR/assets" ]] || die "missing $INPUT_DIR/assets; see gravity-image/README.md"
+
+# default.nix reads its assets relative to itself. Give the evaluator a
+# temporary text-only layout instead of copying binaries into the worktree.
+EVAL_DIR="$(mktemp -d)"
+trap 'rm -rf "$EVAL_DIR"' EXIT
+for item in default.nix installer-configuration.nix build-toplevel.nix \
+    gnome-initial-setup.nix gdm-initial-setup-session-path.patch uuids.nix; do
+    cp "$REPO_DIR/$item" "$EVAL_DIR/$item"
+done
+cp -R "$REPO_DIR/test" "$EVAL_DIR/test"
+ln -s "$INPUT_DIR/assets" "$EVAL_DIR/assets"
 
 # Read a flake input's locked revision out of flake.lock.
 read_lock_rev() {
@@ -40,4 +56,4 @@ FIRN_PATH="$(nix --extra-experimental-features 'nix-command flakes' flake metada
 log "Evaluating the platform and image modules"
 nix-instantiate --eval --strict --show-trace \
     --argstr nixpkgsPath "$NIXPKGS_PATH" --argstr firnPath "$FIRN_PATH" \
-    "$SCRIPT_DIR/module-eval.nix"
+    "$EVAL_DIR/test/module-eval.nix"
