@@ -2,7 +2,12 @@
 # disables the GDM-side wizard and its package skips account creation, so this
 # module replaces that wiring and lets the first boot create the user instead
 # of shipping a fixed account.
-{ config, lib, pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 
 let
   # GDM 50.3 only searches its own data directory for session files. Search
@@ -13,16 +18,23 @@ let
   # NixOS owns the software page and manages locale and timezone according to
   # its own settings. Keep Account and Password visible so AccountsService can
   # create the chosen user and home during first boot.
-  skippedPages =
-    [ "software" ]
-    ++ lib.optional (!config.i18n.imperativeLocale) "language"
-    ++ lib.optional (config.time.timeZone != null) "timezone";
+  skippedPages = [
+    "software"
+  ]
+  ++ lib.optional (!config.i18n.imperativeLocale) "language"
+  ++ lib.optional (config.time.timeZone != null) "timezone";
   vendorConf = ''
     [pages]
     skip=${lib.concatStringsSep ";" skippedPages}
   '';
 
-  defaultUserGroups = [ "wheel" "networkmanager" "video" "audio" "input" ];
+  defaultUserGroups = [
+    "wheel"
+    "networkmanager"
+    "video"
+    "audio"
+    "input"
+  ];
 
   # GNOME creates the first account as an administrator. AccountsService
   # supplies the admin group itself, so add the remaining desktop groups to
@@ -61,9 +73,7 @@ in
         # Use the administrator-provided vendor.conf rather than nixpkgs'
         # account-skipping file, and use the separate session control binary.
         mesonFlags =
-          prev.lib.filter
-            (flag: !prev.lib.hasPrefix "-Dvendor-conf-file=" flag)
-            (old.mesonFlags or [ ])
+          prev.lib.filter (flag: !prev.lib.hasPrefix "-Dvendor-conf-file=" flag) (old.mesonFlags or [ ])
           ++ [ "--sysconfdir=/etc" ];
         postPatch = (old.postPatch or "") + ''
           substituteInPlace data/gnome-initial-setup.service.in \
@@ -115,9 +125,10 @@ in
   # The initial-setup session runs as its dedicated user, not as gdm. Override
   # only the three existing rule arguments instead of replacing the PAM stack.
   security.pam.services.gdm-launch-environment.rules =
-    lib.mkIf config.services.displayManager.gdm.enable {
-      auth.gdm-user.args = initialSetupPamArgs;
-      account.gdm-user.args = initialSetupPamArgs;
-      session.gdm-user.args = initialSetupPamArgs;
-    };
+    lib.mkIf config.services.displayManager.gdm.enable
+      {
+        auth.gdm-user.args = initialSetupPamArgs;
+        account.gdm-user.args = initialSetupPamArgs;
+        session.gdm-user.args = initialSetupPamArgs;
+      };
 }

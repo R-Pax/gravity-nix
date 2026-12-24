@@ -9,22 +9,28 @@ let
 
   # Read the configuration of the prebuilt Gravity kernel.
   kernelConfigLines = lib.splitString "\n" (builtins.readFile ./assets/kernel.config);
-  kernelConfigEntries = lib.concatMap (line:
+  kernelConfigEntries = lib.concatMap (
+    line:
     let
       enabled = builtins.match "CONFIG_([A-Za-z0-9_]+)=(.*)" line;
       disabled = builtins.match "# CONFIG_([A-Za-z0-9_]+) is not set" line;
     in
-      if enabled != null then [
+    if enabled != null then
+      [
         {
           name = builtins.elemAt enabled 0;
           value = builtins.elemAt enabled 1;
         }
-      ] else if disabled != null then [
+      ]
+    else if disabled != null then
+      [
         {
           name = builtins.elemAt disabled 0;
           value = "n";
         }
-      ] else [ ]
+      ]
+    else
+      [ ]
   ) kernelConfigLines;
   kernelConfigValues = builtins.listToAttrs kernelConfigEntries;
   kernelConfig = rec {
@@ -40,7 +46,11 @@ let
   kernelBase = pkgs.stdenvNoCC.mkDerivation {
     pname = "gravity-m4-kernel";
     version = "7.3.0";
-    outputs = [ "out" "modules" "dev" ];
+    outputs = [
+      "out"
+      "modules"
+      "dev"
+    ];
     dontUnpack = true;
     dontBuild = true;
     dontStrip = true;
@@ -94,14 +104,19 @@ let
     test -f "$out/lib/firmware/vendor/.vendorfw.manifest"
   '';
 
-in {
+in
+{
   nixpkgs.hostPlatform = "aarch64-linux";
 
   # Reuse the working Gravity kernel and its modules.
   boot.kernelPackages = kernelPackages;
   system.boot.loader.kernelFile = "Image";
   system.boot.loader.initrdFile = "initrd";
-  boot.kernelParams = [ "rootwait" "idle=nop" "arm64.nowfxt" ];
+  boot.kernelParams = [
+    "rootwait"
+    "idle=nop"
+    "arm64.nowfxt"
+  ];
 
   # Use the kernel's built-in drivers and vendor firmware in the initrd.
   boot.initrd.enable = true;

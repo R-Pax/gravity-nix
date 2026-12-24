@@ -11,24 +11,31 @@
     };
   };
 
-  outputs = inputs@{ self, nixpkgs, firn, ... }: {
-    nixosModules.default = { ... }: {
-      imports = [ ./default.nix ];
-      nixpkgs.overlays = [
-        (final: prev: {
-          mesa = final.callPackage (firn.outPath + "/pkgs/mesa") {
-            mesa = prev.mesa;
-          };
-        })
-      ];
-    };
+  outputs =
+    inputs@{
+      self,
+      nixpkgs,
+      firn,
+      ...
+    }:
+    {
+      nixosModules.default = { ... }: {
+        imports = [ ./default.nix ];
+        nixpkgs.overlays = [
+          (final: prev: {
+            mesa = final.callPackage (firn.outPath + "/pkgs/mesa") {
+              mesa = prev.mesa;
+            };
+          })
+        ];
+      };
 
-    nixosConfigurations.nixos-m4 = nixpkgs.lib.nixosSystem {
-      system = "aarch64-linux";
-      modules = [
-        self.nixosModules.default
-        ./installer-configuration.nix
-      ];
+      nixosConfigurations.nixos-m4 = nixpkgs.lib.nixosSystem {
+        system = "aarch64-linux";
+        modules = [
+          self.nixosModules.default
+          ./installer-configuration.nix
+        ];
+      };
     };
-  };
 }
