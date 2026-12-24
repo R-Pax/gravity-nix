@@ -52,56 +52,64 @@ in
 
   # The boot staging hook is the only bootloader integration NixOS needs;
   # the ESP-side chain is static and ships inside the installer zip.
-  boot.loader.external.enable = true;
-  boot.loader.external.installHook = bootInstallHook;
+  boot = {
+    loader.external = {
+      enable = true;
+      installHook = bootInstallHook;
+    };
 
-  # Inherited from Gravity's own kernel command line; without it HDMI audio
-  # stays silent on Apple Silicon hardware.
-  boot.kernelParams = [ "appledrm.hdmi_audio=1" ];
-
-  fileSystems."/" = {
-    device = "/dev/disk/by-uuid/${uuids.rootUuid}";
-    fsType = "btrfs";
-    options = [
-      "compress=zstd:1"
-      "subvol=nixos"
-      "x-systemd.growfs"
-    ];
+    # Inherited from Gravity's own kernel command line; without it HDMI audio
+    # stays silent on Apple Silicon hardware.
+    kernelParams = [ "appledrm.hdmi_audio=1" ];
   };
 
-  # Keep the separate home subvolume mounted before the desktop starts so the
-  # account created during first boot is visible in the persistent home volume.
-  fileSystems."/home" = {
-    neededForBoot = true;
-    device = "/dev/disk/by-uuid/${uuids.rootUuid}";
-    fsType = "btrfs";
-    options = [
-      "compress=zstd:1"
-      "subvol=home"
-    ];
+  fileSystems = {
+    "/" = {
+      device = "/dev/disk/by-uuid/${uuids.rootUuid}";
+      fsType = "btrfs";
+      options = [
+        "compress=zstd:1"
+        "subvol=nixos"
+        "x-systemd.growfs"
+      ];
+    };
+
+    # Keep the separate home subvolume mounted before the desktop starts so the
+    # account created during first boot is visible in the persistent home volume.
+    "/home" = {
+      neededForBoot = true;
+      device = "/dev/disk/by-uuid/${uuids.rootUuid}";
+      fsType = "btrfs";
+      options = [
+        "compress=zstd:1"
+        "subvol=home"
+      ];
+    };
+
+    "/boot" = {
+      device = "/dev/disk/by-uuid/${uuids.bootUuid}";
+      fsType = "ext4";
+    };
   };
 
-  fileSystems."/boot" = {
-    device = "/dev/disk/by-uuid/${uuids.bootUuid}";
-    fsType = "ext4";
-  };
+  services = {
+    displayManager.gdm = {
+      enable = true;
+      # A desktop that suspends on its own while a user is setting it up is
+      # more confusing than helpful, same as the NixOS installer media.
+      autoSuspend = false;
+    };
+    desktopManager.gnome.enable = true;
 
-  services.displayManager.gdm = {
-    enable = true;
-    # A desktop that suspends on its own while a user is setting it up is
-    # more confusing than helpful, same as the NixOS installer media.
-    autoSuspend = false;
-  };
-  services.desktopManager.gnome.enable = true;
-
-  # PipeWire with the ALSA and PulseAudio shims. The kernel gates the
-  # internal speakers behind the beatdropd speaker lease, so until the safety
-  # stack ships through the platform module they stay silent by design.
-  services.pulseaudio.enable = false;
-  services.pipewire = {
-    enable = true;
-    alsa.enable = true;
-    pulse.enable = true;
+    # PipeWire with the ALSA and PulseAudio shims. The kernel gates the
+    # internal speakers behind the beatdropd speaker lease, so until the safety
+    # stack ships through the platform module they stay silent by design.
+    pulseaudio.enable = false;
+    pipewire = {
+      enable = true;
+      alsa.enable = true;
+      pulse.enable = true;
+    };
   };
 
   # AccountsService creates the first user during GNOME Initial Setup. Mutable

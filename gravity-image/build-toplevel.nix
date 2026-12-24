@@ -17,7 +17,7 @@ let
         nixpkgs.overlays = [
           (final: prev: {
             mesa = final.callPackage (firnPath + "/pkgs/mesa") {
-              mesa = prev.mesa;
+              inherit (prev) mesa;
             };
           })
         ];

@@ -95,15 +95,19 @@ in
   environment.systemPackages = [
     pkgs.gnome-initial-setup
   ];
-  systemd.packages = [
-    pkgs.gnome-initial-setup
-  ];
-  systemd.user.targets."gnome-session".wants = [
-    "gnome-initial-setup-first-login.service"
-  ];
-  systemd.user.targets."graphical-session-pre".wants = [
-    "gnome-initial-setup-copy-worker.service"
-  ];
+  systemd = {
+    packages = [
+      pkgs.gnome-initial-setup
+    ];
+    user.targets = {
+      "gnome-session".wants = [
+        "gnome-initial-setup-first-login.service"
+      ];
+      "graphical-session-pre".wants = [
+        "gnome-initial-setup-copy-worker.service"
+      ];
+    };
+  };
   programs.dconf.profiles.gnome-initial-setup.databases = [
     "${pkgs.gnome-initial-setup}/share/gnome-initial-setup/initial-setup-dconf-defaults"
   ];

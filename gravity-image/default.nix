@@ -80,7 +80,7 @@ let
 
   # Adapt the prebuilt kernel to the interface expected by NixOS.
   kernel = kernelBase // {
-    stdenv = pkgs.stdenv;
+    inherit (pkgs) stdenv;
     isLTS = false;
     isZen = false;
     modDirVersion = kernelRelease;
@@ -109,29 +109,38 @@ in
   nixpkgs.hostPlatform = "aarch64-linux";
 
   # Reuse the working Gravity kernel and its modules.
-  boot.kernelPackages = kernelPackages;
-  system.boot.loader.kernelFile = "Image";
-  system.boot.loader.initrdFile = "initrd";
-  boot.kernelParams = [
-    "rootwait"
-    "idle=nop"
-    "arm64.nowfxt"
-  ];
+  system.boot.loader = {
+    kernelFile = "Image";
+    initrdFile = "initrd";
+  };
 
-  # Use the kernel's built-in drivers and vendor firmware in the initrd.
-  boot.initrd.enable = true;
-  boot.initrd.systemd.enable = true;
-  boot.initrd.includeDefaultModules = false;
-  boot.initrd.availableKernelModules = [ ];
-  boot.initrd.kernelModules = [ ];
-  boot.initrd.compressor = "zstd";
-  boot.initrd.extraFirmwarePaths = [ "vendor" ];
-  hardware.enableRedistributableFirmware = true;
-  hardware.firmware = [ vendorFirmware ];
+  boot = {
+    kernelPackages = kernelPackages;
+    kernelParams = [
+      "rootwait"
+      "idle=nop"
+      "arm64.nowfxt"
+    ];
 
-  # Use the device tree supplied by Gravity.
-  hardware.deviceTree.enable = false;
+    # Use the kernel's built-in drivers and vendor firmware in the initrd.
+    initrd = {
+      enable = true;
+      systemd.enable = true;
+      includeDefaultModules = false;
+      availableKernelModules = [ ];
+      kernelModules = [ ];
+      compressor = "zstd";
+      extraFirmwarePaths = [ "vendor" ];
+    };
+  };
+  hardware = {
+    enableRedistributableFirmware = true;
+    firmware = [ vendorFirmware ];
 
-  # Enable graphics.
-  hardware.graphics.enable = true;
+    # Use the device tree supplied by Gravity.
+    deviceTree.enable = false;
+
+    # Enable graphics.
+    graphics.enable = true;
+  };
 }

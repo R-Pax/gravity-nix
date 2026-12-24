@@ -14,7 +14,7 @@ let
   # exact path a consumer takes.
   gravityOverlay = final: prev: {
     mesa = final.callPackage (firnPath + "/pkgs/mesa") {
-      mesa = prev.mesa;
+      inherit (prev) mesa;
     };
   };
 
@@ -28,9 +28,13 @@ let
           device = "/dev/disk/by-label/gravity-root";
           fsType = "btrfs";
         };
-        boot.loader.grub.enable = false;
-        boot.loader.systemd-boot.enable = false;
-        boot.initrd.systemd.emergencyAccess = false;
+        boot = {
+          loader = {
+            grub.enable = false;
+            systemd-boot.enable = false;
+          };
+          initrd.systemd.emergencyAccess = false;
+        };
         system.stateVersion = "26.05";
       }
     ];

@@ -12,7 +12,7 @@
   };
 
   outputs =
-    inputs@{
+    {
       self,
       nixpkgs,
       firn,
@@ -24,7 +24,7 @@
         nixpkgs.overlays = [
           (final: prev: {
             mesa = final.callPackage (firn.outPath + "/pkgs/mesa") {
-              mesa = prev.mesa;
+              inherit (prev) mesa;
             };
           })
         ];
