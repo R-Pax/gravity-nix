@@ -115,7 +115,7 @@ in
   };
 
   boot = {
-    kernelPackages = kernelPackages;
+    inherit kernelPackages;
     kernelParams = [
       "rootwait"
       "idle=nop"
