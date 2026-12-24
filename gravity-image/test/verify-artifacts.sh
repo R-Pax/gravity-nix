@@ -149,9 +149,18 @@ grep -q 'export PATH=' "$TMP/root/etc/nixos/installer-configuration.nix" \
 # Check the AccountsService overlay here; module-eval.nix checks the rendered
 # package flags as well. The initial account is an administrator, so wheel is
 # added by AccountsService and the other groups come from extra_admin_groups.
-grep -q 'defaultUserGroups = \[ "wheel" "networkmanager" "video" "audio" "input" \];' \
-    "$TMP/root/etc/nixos/gnome-initial-setup.nix" \
-    || fail "the initial user would miss their desktop groups"
+# Check the group list as data rather than depending on nixfmt's line layout.
+python3 - "$TMP/root/etc/nixos/gnome-initial-setup.nix" <<'PYEOF'
+import re, sys
+text = open(sys.argv[1]).read()
+match = re.search(r'defaultUserGroups\s*=\s*\[(.*?)\]\s*;', text, re.S)
+if match is None:
+    raise SystemExit('the initial user would miss their desktop groups')
+groups = re.findall(r'"([^"]+)"', match.group(1))
+expected = ['wheel', 'networkmanager', 'video', 'audio', 'input']
+if groups != expected:
+    raise SystemExit(f'the initial user would miss their desktop groups: {groups}')
+PYEOF
 grep -q -- '-Dextra_admin_groups=${lib.concatStringsSep "," extraAdminGroups}' \
     "$TMP/root/etc/nixos/gnome-initial-setup.nix" \
     || fail "AccountsService does not receive the desktop groups"
