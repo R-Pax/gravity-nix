@@ -1,0 +1,39 @@
+{
+  "nodes": {
+    "firn": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "path": "./inputs/firn",
+        "type": "path"
+      },
+      "original": {
+        "path": "./inputs/firn",
+        "type": "path"
+      },
+      "parent": []
+    },
+    "nixpkgs": {
+      "locked": {
+        "path": "./inputs/nixpkgs",
+        "type": "path"
+      },
+      "original": {
+        "path": "./inputs/nixpkgs",
+        "type": "path"
+      },
+      "parent": []
+    },
+    "root": {
+      "inputs": {
+        "firn": "firn",
+        "nixpkgs": "nixpkgs"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}

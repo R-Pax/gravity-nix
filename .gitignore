@@ -1,2 +1,9 @@
 /result
 /result-*
+
+/gravity-image/build/
+/gravity-image/os/
+/gravity-image/boot/
+/gravity-image/assets/
+/gravity-image/installer/*
+!/gravity-image/installer/os_list-nixos.json
