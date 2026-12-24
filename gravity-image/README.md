@@ -50,11 +50,18 @@ Take `assets/` from `/etc/nixos/assets` in the reference `root.img`, and take
 stage1 object from the reference gravity-nixos `boot/` directory. It is not
 the assembled `esp/m1n1/boot.bin` payload inside the ZIP.
 
-`reference-inputs.sha256` contains the expected hashes for all 5188 supplied
+`reference-inputs.sha256` contains the expected hashes for all 5192 supplied
 files, including the kernel, modules, DTBs, firmware, ESP files and stage1.
 The builder verifies every file before evaluation and rejects missing, extra,
 or symlinked files in `assets/` and `esp/`. No firmware, kernel assets, ESP
 files or binaries are tracked in Git.
+
+The reference assets contain case-distinct module names, such as
+`xt_DSCP.ko.xz` and `xt_dscp.ko.xz`, with different contents. Supply and stage
+them on a case-sensitive filesystem. A case-insensitive macOS directory cannot
+represent both files and copying through one silently loses one variant. Run
+the builder in a case-sensitive Linux workspace, or extract a case-preserving
+archive there, and copy only the finished ZIP and catalog back to macOS.
 
 The pinned input trees can also be supplied explicitly to avoid network
 access:
