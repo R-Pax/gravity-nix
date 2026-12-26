@@ -11,10 +11,14 @@ The reference ZIP is an input only; this directory never modifies it.
 
 ## Source layout
 
-- `default.nix` is the temporary old Gravity hardware module. It imports only
-  the fork's `modules/firmware` and enables ESP loading with updates disabled.
-- `modules/firmware` is a checkout symlink to that module; the builder stages
-  a real copy in both the build view and the installed `/etc/nixos` tree.
+- `default.nix` is the temporary old Gravity hardware module. It imports the
+  fork's `modules/firmware` and `modules/audio`, enables ESP loading with
+  updates disabled, and enables beatdropd.
+- `pkgs` is a checkout symlink to the fork's package expressions; the builder
+  stages real copies for evaluation and the installed `/etc/nixos` tree.
+- `modules/firmware` and `modules/audio` are checkout symlinks to the fork's
+  modules; the builder stages real copies in both the build view and the
+  installed `/etc/nixos` tree.
 - `installer-configuration.nix` is the generic GNOME installer configuration.
 - `build-toplevel.nix`, `gnome-initial-setup.nix`, the GDM patch and
   `uuids.nix` are supporting temporary image code.
@@ -27,10 +31,11 @@ The reference ZIP is an input only; this directory never modifies it.
   reference kernel assets and does not update them.
 
 The fork's complete `hardware.gravity` module is not imported or enabled; only
-`modules/firmware` is imported, with `loadFromEsp = true` and
-`update.enable = false`. The temporary module above configures the reference
-kernel directly. The ported files carry the gravity-nixos GPL-2.0 license in
-`LICENSE`; the fork's root MIT license is unchanged.
+`modules/firmware` and `modules/audio` are imported. Firmware uses
+`loadFromEsp = true` and `update.enable = false`; audio enables beatdropd with
+the image's pinned nixpkgs package set. The temporary module above configures
+the reference kernel directly. The ported files carry the gravity-nixos GPL-2.0
+license in `LICENSE`; the fork's root MIT license is unchanged.
 
 ## External reference inputs
 

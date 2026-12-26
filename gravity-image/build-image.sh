@@ -132,10 +132,13 @@ for item in default.nix installer-configuration.nix build-toplevel.nix \
     cp -a --no-preserve=ownership "$PORT_DIR/$item" "$REPO_DIR/$item"
 done
 cp -a --no-preserve=ownership "$PORT_DIR/test" "$REPO_DIR/"
-# default.nix imports ./modules/firmware. The checkout uses a symlink to the
-# fork's module; stage a real copy so the installed /etc/nixos tree evaluates.
+# default.nix imports the firmware and audio modules and their package scope.
+# The checkout uses symlinks; stage real copies so the installed /etc/nixos
+# tree evaluates.
 mkdir -p "$REPO_DIR/modules"
 cp -aL --no-preserve=ownership "$PORT_DIR/modules/firmware" "$REPO_DIR/modules/"
+cp -aL --no-preserve=ownership "$PORT_DIR/modules/audio" "$REPO_DIR/modules/"
+cp -aL --no-preserve=ownership "$PORT_DIR/pkgs" "$REPO_DIR/"
 cp -a --no-preserve=ownership "$INPUT_DIR/assets" "$REPO_DIR/assets"
 
 NIX_FLAGS=(--extra-experimental-features 'nix-command flakes')
@@ -372,7 +375,7 @@ while read -r path; do
 done < "${CLOSURE_INFO}/store-paths"
 echo "VMSTEP: copied \$count store paths"
 
-for item in default.nix installer-configuration.nix build-toplevel.nix build-image.sh installed-flake.nix installed-flake.lock gnome-initial-setup.nix gdm-initial-setup-session-path.patch uuids.nix reference-inputs.sha256 LICENSE README.md test modules; do
+for item in default.nix installer-configuration.nix build-toplevel.nix build-image.sh installed-flake.nix installed-flake.lock gnome-initial-setup.nix gdm-initial-setup-session-path.patch uuids.nix reference-inputs.sha256 LICENSE README.md test modules pkgs; do
     cp -a "/mnt/repo/\$item" /mnt/target/nixos/etc/nixos/
 done
 cp -a /mnt/repo/assets /mnt/target/nixos/etc/nixos/assets

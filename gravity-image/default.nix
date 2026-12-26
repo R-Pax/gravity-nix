@@ -99,7 +99,19 @@ let
 
 in
 {
-  imports = [ ./modules/firmware ];
+  imports = [
+    ./modules/firmware
+    ./modules/audio
+    ({ lib, pkgs, ... }: {
+      options.hardware.gravity = {
+        enable = lib.mkEnableOption "Gravity Linux hardware support";
+        packages = lib.mkOption {
+          type = lib.types.raw;
+          default = import ./pkgs/scope.nix pkgs;
+        };
+      };
+    })
+  ];
 
   nixpkgs.hostPlatform = "aarch64-linux";
 
@@ -132,9 +144,12 @@ in
     # Do not bake redistributable firmware into the image as well.
     enableRedistributableFirmware = false;
 
-    gravity.firmware = {
-      loadFromEsp = true;
-      update.enable = false;
+    gravity = {
+      audio.enable = true;
+      firmware = {
+        loadFromEsp = true;
+        update.enable = false;
+      };
     };
 
     # Use the device tree supplied by Gravity.

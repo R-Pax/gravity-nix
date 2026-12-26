@@ -29,6 +29,8 @@ done
 cp -R "$REPO_DIR/test" "$EVAL_DIR/test"
 mkdir -p "$EVAL_DIR/modules"
 cp -aL "$REPO_DIR/modules/firmware" "$EVAL_DIR/modules/"
+cp -aL "$REPO_DIR/modules/audio" "$EVAL_DIR/modules/"
+cp -aL "$REPO_DIR/pkgs" "$EVAL_DIR/"
 ln -s "$INPUT_DIR/assets" "$EVAL_DIR/assets"
 
 # Read a flake input's locked revision out of flake.lock.

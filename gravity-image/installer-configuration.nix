@@ -101,9 +101,8 @@ in
     };
     desktopManager.gnome.enable = true;
 
-    # PipeWire with the ALSA and PulseAudio shims. The kernel gates the
-    # internal speakers behind the beatdropd speaker lease, so until the safety
-    # stack ships through the platform module they stay silent by design.
+    # PipeWire with the ALSA and PulseAudio shims. The platform module enables
+    # beatdropd for the kernel's speaker-safety lease.
     pulseaudio.enable = false;
     pipewire = {
       enable = true;

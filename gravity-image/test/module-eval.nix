@@ -109,6 +109,12 @@ let
       !cfg.hardware.enableRedistributableFirmware
       && cfg.boot.initrd.extraFirmwarePaths == [ ];
     graphics-enabled = cfg.hardware.graphics.enable;
+    audio-enabled = cfg.hardware.gravity.audio.enable;
+    beatdropd-enabled =
+      lib.any (p: lib.getName p == "beatdropd") cfg.systemd.packages;
+    beatdropd-services-enabled =
+      lib.elem "multi-user.target" cfg.systemd.services.beatdropd.wantedBy
+      && lib.elem "pipewire.service" cfg.systemd.user.services.beatdropd-pipewire.wantedBy;
     toplevel-evaluates = lib.isString toplevelDrvPath && toplevelDrvPath != "";
     gravity-mesa-evaluates = lib.isString mesaDrvPath && mesaDrvPath != "";
   };
