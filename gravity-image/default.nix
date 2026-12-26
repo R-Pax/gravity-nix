@@ -97,15 +97,10 @@ let
   # Create the NixOS package set for this kernel.
   kernelPackages = pkgs.linuxKernel.packagesFor kernel;
 
-  # Include the vendor firmware required by the M4 hardware.
-  vendorFirmware = pkgs.runCommand "gravity-m4-vendor-firmware" { } ''
-    mkdir -p "$out/lib/firmware"
-    cp -a ${./assets/firmware/vendor} "$out/lib/firmware/vendor"
-    test -f "$out/lib/firmware/vendor/.vendorfw.manifest"
-  '';
-
 in
 {
+  imports = [ ./modules/firmware ];
+
   nixpkgs.hostPlatform = "aarch64-linux";
 
   # Reuse the working Gravity kernel and its modules.
@@ -122,7 +117,8 @@ in
       "arm64.nowfxt"
     ];
 
-    # Use the kernel's built-in drivers and vendor firmware in the initrd.
+    # Use the kernel's built-in drivers. The firmware module loads vendor
+    # firmware from the ESP during initrd.
     initrd = {
       enable = true;
       systemd.enable = true;
@@ -130,12 +126,16 @@ in
       availableKernelModules = [ ];
       kernelModules = [ ];
       compressor = "zstd";
-      extraFirmwarePaths = [ "vendor" ];
     };
   };
   hardware = {
-    enableRedistributableFirmware = true;
-    firmware = [ vendorFirmware ];
+    # Do not bake redistributable firmware into the image as well.
+    enableRedistributableFirmware = false;
+
+    gravity.firmware = {
+      loadFromEsp = true;
+      update.enable = false;
+    };
 
     # Use the device tree supplied by Gravity.
     deviceTree.enable = false;

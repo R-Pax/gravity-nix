@@ -27,6 +27,8 @@ for item in default.nix installer-configuration.nix build-toplevel.nix \
     cp "$REPO_DIR/$item" "$EVAL_DIR/$item"
 done
 cp -R "$REPO_DIR/test" "$EVAL_DIR/test"
+mkdir -p "$EVAL_DIR/modules"
+cp -aL "$REPO_DIR/modules/firmware" "$EVAL_DIR/modules/"
 ln -s "$INPUT_DIR/assets" "$EVAL_DIR/assets"
 
 # Read a flake input's locked revision out of flake.lock.

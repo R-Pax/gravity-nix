@@ -11,7 +11,10 @@ The reference ZIP is an input only; this directory never modifies it.
 
 ## Source layout
 
-- `default.nix` is the temporary old Gravity hardware module.
+- `default.nix` is the temporary old Gravity hardware module. It imports only
+  the fork's `modules/firmware` and enables ESP loading with updates disabled.
+- `modules/firmware` is a checkout symlink to that module; the builder stages
+  a real copy in both the build view and the installed `/etc/nixos` tree.
 - `installer-configuration.nix` is the generic GNOME installer configuration.
 - `build-toplevel.nix`, `gnome-initial-setup.nix`, the GDM patch and
   `uuids.nix` are supporting temporary image code.
@@ -20,13 +23,14 @@ The reference ZIP is an input only; this directory never modifies it.
   `installed-flake.lock` is its reference-generated relative-path lock. The
   build stages the same direct layout in the temporary build view and in
   `/etc/nixos`, so an installed builder can rebuild without old-path rewrites.
-- `fetch/` and `test/` are retained reference support files. Do not run the
-  fetch script to update the kernel: the build must use the reference assets.
+- `test/` contains the evaluation and artifact checks. The build uses the
+  reference kernel assets and does not update them.
 
-The fork's `hardware.gravity` module is not imported or enabled. The temporary
-module above configures the reference kernel directly. The ported files carry
-the gravity-nixos GPL-2.0 license in `LICENSE`; the fork's root MIT license is
-unchanged.
+The fork's complete `hardware.gravity` module is not imported or enabled; only
+`modules/firmware` is imported, with `loadFromEsp = true` and
+`update.enable = false`. The temporary module above configures the reference
+kernel directly. The ported files carry the gravity-nixos GPL-2.0 license in
+`LICENSE`; the fork's root MIT license is unchanged.
 
 ## External reference inputs
 
@@ -41,17 +45,20 @@ m1n1.bin
 m1n1.bin.sha256
 ```
 
-The complete `assets/` tree is required, including `vmlinuz`, `kernel.config`,
-`modules/`, `dtb/`, `firmware/vendor/`, and
-`aquamarine-0.11.0-hdmi.patch`.
+The non-firmware `assets/` tree is required, including `vmlinuz`,
+`kernel.config`, `modules/`, `dtb/`, and `aquamarine-0.11.0-hdmi.patch`.
+`assets/firmware/` is deliberately excluded: vendor firmware is loaded from
+the ESP by `modules/firmware`, not baked into the image.
 
-Take `assets/` from `/etc/nixos/assets` in the reference `root.img`, and take
-`esp/` and `gravity.icns` from the reference ZIP. `m1n1.bin` is the separate
-stage1 object from the reference gravity-nixos `boot/` directory. It is not
-the assembled `esp/m1n1/boot.bin` payload inside the ZIP.
+Take `assets/` from `/etc/nixos/assets` in the reference `root.img`, excluding
+`firmware/`, and take `esp/` and `gravity.icns` from the reference ZIP.
+`m1n1.bin` is the separate stage1 object from the reference gravity-nixos
+`boot/` directory. It is not the assembled `esp/m1n1/boot.bin` payload inside
+the ZIP.
 
-`reference-inputs.sha256` contains the expected hashes for all 5192 supplied
-files, including the kernel, modules, DTBs, firmware, ESP files and stage1.
+`reference-inputs.sha256` contains the expected hashes for all 5122 supplied
+files, including the kernel, modules, DTBs, ESP files and stage1; vendor
+firmware is not an input.
 The builder verifies every file before evaluation and rejects missing, extra,
 or symlinked files in `assets/` and `esp/`. No firmware, kernel assets, ESP
 files or binaries are tracked in Git.

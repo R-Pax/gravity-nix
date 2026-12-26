@@ -186,10 +186,20 @@ fi
 if grep -q 'gravity-first-boot' "$TMP/root/etc/nixos/installer-configuration.nix"; then
     fail "the fixed-account password expiry returned"
 fi
-for asset in vmlinuz kernel.config modules firmware/vendor; do
+for asset in vmlinuz kernel.config modules; do
     [[ -e "$TMP/root/etc/nixos/assets/$asset" ]] \
         || fail "the kernel asset $asset is missing for in-place rebuilds"
 done
+[[ ! -e "$TMP/root/etc/nixos/assets/firmware" ]] \
+    || fail "vendor firmware assets were staged into the installed configuration"
+[[ -f "$TMP/root/etc/nixos/modules/firmware/default.nix" ]] \
+    || fail "the ESP firmware loader module is missing for in-place rebuilds"
+[[ ! -e "$TMP/root/etc/nixos/fetch" ]] \
+    || fail "the removed fetch directory was staged into the installed configuration"
+grep -q 'loadFromEsp = true;' "$TMP/root/etc/nixos/default.nix" \
+    || fail "the installed configuration does not enable the ESP firmware loader"
+grep -q 'update.enable = false;' "$TMP/root/etc/nixos/default.nix" \
+    || fail "the installed configuration does not disable firmware updates"
 
 # Restore the complete installed configuration, including its relative input
 # trees, and evaluate it rather than trusting the generated source text. This

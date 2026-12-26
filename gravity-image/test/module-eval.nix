@@ -89,9 +89,7 @@ let
     }).mesa.drvPath;
 
   checks = {
-    # Pinned here on purpose: when fetch/fetch-kernel.sh bumps the kernel it
-    # rewrites default.nix, and this check is what fails until the bump is
-    # carried into the test too.
+    # Keep the reference kernel release pinned during the firmware-only change.
     kernel-release =
       cfg.boot.kernelPackages.kernel.modDirVersion == "7.3.0-544.gravity.fc44.aarch64+16k";
     kernel-params =
@@ -102,7 +100,14 @@ let
       ];
     kernel-16k-pages = cfg.boot.kernelPackages.kernel.config.isYes "ARM64_16K_PAGES";
     device-tree-disabled = !cfg.hardware.deviceTree.enable;
-    firmware-is-single-derivation = lib.isDerivation cfg.hardware.firmware;
+    firmware-loader-enabled = cfg.hardware.gravity.firmware.loadFromEsp;
+    firmware-update-disabled = !cfg.hardware.gravity.firmware.update.enable;
+    firmware-loader-in-initrd =
+      cfg.boot.initrd.systemd.services ? gravity-firmware
+      && cfg.boot.initrd.systemd.services ? gravity-firmware-install;
+    no-baked-firmware =
+      !cfg.hardware.enableRedistributableFirmware
+      && cfg.boot.initrd.extraFirmwarePaths == [ ];
     graphics-enabled = cfg.hardware.graphics.enable;
     toplevel-evaluates = lib.isString toplevelDrvPath && toplevelDrvPath != "";
     gravity-mesa-evaluates = lib.isString mesaDrvPath && mesaDrvPath != "";
