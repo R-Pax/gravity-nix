@@ -1,6 +1,9 @@
 # Gravity Linux's KDE edition.
 {
-  imports = [ ./desktop.nix ];
+  imports = [
+    ./desktop.nix
+    ./plasma-setup.nix
+  ];
 
   services = {
     displayManager.sddm = {

@@ -80,6 +80,7 @@
 
           audio = pkgs.testers.runNixOSTest ./tests/audio.nix;
           platform = pkgs.testers.runNixOSTest ./tests/platform.nix;
+          plasma-setup = pkgs.testers.runNixOSTest ./tests/plasma-setup.nix;
 
           eval = evalMachine "gravity-nix-eval" (testMachine [ ]);
           eval-cross = evalMachine "gravity-nix-eval-cross" (testMachine [
