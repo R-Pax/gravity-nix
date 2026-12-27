@@ -23,6 +23,10 @@ let
         cat "$optionsPath" >> $out
       '';
 
+  isBootEsp = pkgs.writeShellScript "gravity-is-boot-esp" ''
+    [ "$(${pkgs.coreutils}/bin/tr -d '\0' < /proc/device-tree/chosen/gravity,efi-system-partition)" = "$1" ]
+  '';
+
   # update-m1n1 keeps the previous boot.bin as boot.bin.old when it changes.
   installBootBin = pkgs.writeShellScript "install-m1n1-boot.bin" ''
     set -eu
@@ -93,6 +97,11 @@ in
       efi.canTouchEfiVariables = lib.mkForce false;
       grub.efiInstallAsRemovable = lib.mkDefault true;
     };
+
+    # The installer names the ESP after the OS, so only m1n1's partition UUID finds it.
+    services.udev.extraRules = ''
+      SUBSYSTEM=="block", ENV{ID_PART_ENTRY_UUID}=="?*", PROGRAM="${isBootEsp} $env{ID_PART_ENTRY_UUID}", SYMLINK+="disk/gravity-esp"
+    '';
 
     system.build.m1n1 = bootBin;
   };
