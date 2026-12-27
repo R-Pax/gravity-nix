@@ -26,7 +26,10 @@
     {
       overlays.default = import ./pkgs/overlay.nix;
 
-      nixosModules.default = ./modules;
+      nixosModules = {
+        default = ./modules;
+        image = ./image;
+      };
 
       packages = forAllSystems (system: import ./pkgs/packages.nix (pkgsFor system));
 
@@ -37,17 +40,20 @@
 
           # Evaluates a whole machine without building it.
           evalMachine =
-            name: modules:
+            name: machine:
             pkgs.writeText name (
-              builtins.unsafeDiscardStringContext
-                (nixpkgs.lib.nixosSystem {
-                  modules = [
-                    self.nixosModules.default
-                    ./tests/eval.nix
-                  ]
-                  ++ modules;
-                }).config.system.build.toplevel.drvPath
+              builtins.unsafeDiscardStringContext machine.config.system.build.toplevel.drvPath
             );
+
+          testMachine =
+            modules:
+            nixpkgs.lib.nixosSystem {
+              modules = [
+                self.nixosModules.default
+                ./tests/eval.nix
+              ]
+              ++ modules;
+            };
         in
         {
           lint =
@@ -70,10 +76,13 @@
           audio = pkgs.testers.runNixOSTest ./tests/audio.nix;
           platform = pkgs.testers.runNixOSTest ./tests/platform.nix;
 
-          eval = evalMachine "gravity-nix-eval" [ ];
-          eval-cross = evalMachine "gravity-nix-eval-cross" [
+          eval = evalMachine "gravity-nix-eval" (testMachine [ ]);
+          eval-cross = evalMachine "gravity-nix-eval-cross" (testMachine [
             { hardware.gravity.pkgsSystem = "x86_64-linux"; }
-          ];
+          ]);
+          eval-image = evalMachine "gravity-nix-eval-image" (
+            nixpkgs.lib.nixosSystem { modules = [ self.nixosModules.image ]; }
+          );
         }
         // self.packages.${system}
       );
