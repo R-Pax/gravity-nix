@@ -29,6 +29,11 @@
       nixosModules = {
         default = ./modules;
         image = ./image;
+        image-kde = ./image/kde.nix;
+      };
+
+      nixosConfigurations.gravity-kde = nixpkgs.lib.nixosSystem {
+        modules = [ self.nixosModules.image-kde ];
       };
 
       packages = forAllSystems (system: import ./pkgs/packages.nix (pkgsFor system));
@@ -83,6 +88,7 @@
           eval-image = evalMachine "gravity-nix-eval-image" (
             nixpkgs.lib.nixosSystem { modules = [ self.nixosModules.image ]; }
           );
+          eval-image-kde = evalMachine "gravity-nix-eval-image-kde" self.nixosConfigurations.gravity-kde;
         }
         // self.packages.${system}
       );
